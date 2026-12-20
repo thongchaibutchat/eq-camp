@@ -75,6 +75,9 @@ const rehydrate = (snap: any): { camp: Camp; venues: VenueRec[]; brief?: string 
 
 // เวอร์ชันเว็บสาธารณะ (GitHub Pages) — ใครมีลิงก์ก็สร้าง/ดาวน์โหลดไฟล์ได้ ไม่ต้องลงชื่อเข้าใช้
 export const WEB_URL = 'https://thongchaibutchat.github.io/eq-camp/';
+/* ตัวสร้างโปรแกรม Team Building (Canva) ของทีม — เป็นหน้าบน claude.ai แยกต่างหาก (ใช้ Canva/ประวัติงานของตัวเอง)
+ * ลิงก์ออกไปเท่านั้น ไม่ฝังข้อมูล/สิทธิ์ใด ๆ ลงเว็บนี้ · ต้องลงชื่อเข้าใช้ claude.ai ด้วยบัญชีที่ได้รับเชิญ */
+export const TB_URL = 'https://claude.ai/artifact/WiApsFsEZPVGDjFsHMSfbK';
 const IN_CLAUDE = typeof window !== 'undefined' && !!(window as any).claude && typeof (window as any).claude.use === 'function';
 export default function App() {
   const saved = typeof window !== 'undefined' ? loadLS() : null;
@@ -913,11 +916,13 @@ export default function App() {
             <img src={`data:image/png;base64,${BRAND.logoB64}`} alt="" className="h-9 w-auto" />
             <span className="leading-tight text-left"><span className="block text-[16px] font-semibold">EQ Camp</span><span className="hidden sm:block text-[12.5px] text-sub">เอกสารขายค่ายวิชาการ</span></span>
           </button>
-          <nav aria-label="เมนูหลัก" className="hidden 2xl:flex items-center gap-0.5 xl:gap-1 ml-2 xl:ml-6">
+          <nav aria-label="เมนูหลัก" className="hidden 2xl:flex items-center gap-0.5 min-[1800px]:gap-1 ml-2 min-[1800px]:ml-6">
             {NAV.map(n => (
               <button key={n.id} onClick={() => goNav(n.id)} aria-current={navOn(n.id) ? 'page' : undefined}
-                className={`tap whitespace-nowrap px-2.5 xl:px-3 py-2 rounded-lg text-[15px] ${navOn(n.id) ? 'text-brand-navy font-semibold bg-paper' : 'text-sub hover:text-brand-ink hover:bg-paper font-medium'}`}>{n.label}</button>
+                className={`tap whitespace-nowrap px-2 min-[1800px]:px-3 py-2 rounded-lg text-[14.5px] min-[1800px]:text-[15px] ${navOn(n.id) ? 'text-brand-navy font-semibold bg-paper' : 'text-sub hover:text-brand-ink hover:bg-paper font-medium'}`}>{n.label}</button>
             ))}
+            <a href={TB_URL} target="_blank" rel="noopener noreferrer" title="เปิดตัวสร้างโปรแกรม Team Building (หน้าใหม่ · ลงชื่อเข้าใช้ claude.ai)"
+              className="tap whitespace-nowrap px-2 min-[1800px]:px-3 py-2 rounded-lg text-[14.5px] min-[1800px]:text-[15px] text-sub hover:text-brand-ink hover:bg-paper font-medium inline-flex items-center gap-1">Team Building<ExternalLink className="hidden min-[1800px]:block w-3.5 h-3.5" aria-hidden="true" /></a>
           </nav>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button onClick={() => setSearchOpen(true)} aria-label="ค้นหาทั้งระบบ (กด / หรือ Ctrl+K)" className="tap flex items-center gap-2 px-2.5 lg:px-3 py-2 rounded-xl border border-brand-mist bg-white hover:bg-paper text-[13.5px] text-sub">
@@ -927,18 +932,18 @@ export default function App() {
             {view === 'build' ? (<>
               <button onClick={() => download(kind)} disabled={busy}
                 className="tap px-3 sm:px-4 py-2.5 rounded-xl bg-accent enabled:hover:bg-accent-deep disabled:opacity-40 text-white text-[14px] font-semibold flex items-center gap-1.5">
-                <Download className="w-4 h-4" />{busy ? 'กำลังสร้าง…' : <>ดาวน์โหลด<span className="hidden min-[1800px]:inline"> {DOC_TYPES.find(d => d.id === kind)!.label}</span></>}
+                <Download className="w-4 h-4" />{busy ? 'กำลังสร้าง…' : <>ดาวน์โหลด<span className="hidden min-[2000px]:inline"> {DOC_TYPES.find(d => d.id === kind)!.label}</span></>}
               </button>
               <button onClick={downloadAll} disabled={busy} title="สร้างทั้ง 4 ไฟล์ด้วยข้อมูลชุดเดียวกัน"
                 className="tap hidden sm:flex px-3 py-2.5 rounded-xl border border-brand-mist enabled:hover:bg-paper disabled:opacity-40 text-[14px] font-medium items-center gap-1.5">
-                <Layers className="w-4 h-4" />ครบชุด<span className="hidden min-[1800px]:inline"> 4 ไฟล์</span>
+                <Layers className="w-4 h-4" />ครบชุด<span className="hidden min-[2000px]:inline"> 4 ไฟล์</span>
               </button>
               <button onClick={printPDF} disabled={busy} title="บันทึกเอกสารโปรแกรมค่ายเป็น PDF"
                 className="tap px-2.5 sm:px-3 py-2.5 rounded-xl border border-brand-mist enabled:hover:bg-paper disabled:opacity-40 text-[14px] font-medium flex items-center gap-1.5" aria-label="บันทึกเป็น PDF">
                 <FileText className="w-4 h-4" /><span className="hidden min-[400px]:inline">PDF</span>
               </button>
             </>) : (
-              <button onClick={() => setView('build')} className="tap px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-deep text-white text-[14px] font-semibold">สร้างเอกสาร</button>
+              <button onClick={() => setView('build')} className="tap whitespace-nowrap px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-deep text-white text-[14px] font-semibold">สร้างเอกสาร</button>
             )}
           </div>
         </div>
@@ -948,6 +953,8 @@ export default function App() {
               <button key={n.id} onClick={() => goNav(n.id)} aria-current={navOn(n.id) ? 'page' : undefined}
                 className={`tap shrink-0 px-3 py-2.5 text-[14.5px] border-b-2 -mb-px ${navOn(n.id) ? 'border-brand-navy text-brand-ink font-semibold' : 'border-transparent text-sub font-medium'}`}>{n.label}</button>
             ))}
+            <a href={TB_URL} target="_blank" rel="noopener noreferrer" title="เปิดตัวสร้างโปรแกรม Team Building (หน้าใหม่ · ลงชื่อเข้าใช้ claude.ai)"
+              className="tap shrink-0 px-3 py-2.5 text-[14.5px] border-b-2 -mb-px border-transparent text-sub font-medium inline-flex items-center gap-1">Team Building<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" /></a>
           </div>
         </nav>
       </header>
