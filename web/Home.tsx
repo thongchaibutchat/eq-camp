@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Check, Search, Lock, Monitor, Smartphone, WifiOff, FileText, Receipt, Hotel, ClipboardList } from 'lucide-react';
+import { ArrowRight, Check, ExternalLink, Search, Lock, Monitor, Smartphone, WifiOff, FileText, Receipt, Hotel, ClipboardList } from 'lucide-react';
 import { COURSES, LIB, coursePhotoIds, TEMPLATES, SUBJECTS, Subject } from '../src/eqcamp-core';
-import { PHOTO_BASE } from './App';
+import { PHOTO_BASE, TB_URL } from './App';
 import { BRAND } from '../src/brand-data';
 import { splitName } from './DataHub';
 import { IS_IOS } from './platform';
@@ -187,6 +187,22 @@ export default function Home({ onStartBrief, onUseCourse, onOpenCourse, installP
               </li>
             ))}
           </ul>
+        </div>
+      </section>
+
+      {/* Team Building (องค์กร) — ตัวสร้างแยกบน claude.ai ที่ทำไฟล์ใน Canva จากต้นฉบับของทีม; ลิงก์ออกไปเท่านั้น */}
+      <section id="team-building" className="bg-white border-t border-brand-mist">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 lg:py-12 flex flex-col lg:flex-row lg:items-center gap-5 lg:gap-10">
+          <div className="flex-1 min-w-0">
+            <div className="text-[13px] font-semibold text-brand-navy">สำหรับลูกค้าองค์กร</div>
+            <h2 className="mt-1 text-[24px] sm:text-[28px] font-semibold leading-tight">โปรแกรม Team Building (Boost Up &amp; Teamwork)</h2>
+            <p className="mt-2 text-[15px] text-sub max-w-2xl">วางบรีฟบริษัท เลือกครึ่งวัน เต็มวัน หรือ 2 วัน 1 คืน ระบบทำสำเนาจากต้นฉบับ Canva ของทีม ใส่ชื่อบริษัท กำหนดการ เกม และราคา แล้วได้ลิงก์ Canva กับไฟล์ PDF</p>
+            <p className="mt-2 text-[13px] text-sub">เปิดในหน้าใหม่บน claude.ai · ต้องลงชื่อเข้าใช้ด้วยบัญชีที่ทีมเชิญไว้</p>
+          </div>
+          <a href={TB_URL} target="_blank" rel="noopener noreferrer"
+            className="tap self-start lg:self-auto shrink-0 inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-brand-navy hover:opacity-90 text-white text-[15px] font-semibold">
+            เปิดตัวสร้าง Team Building<ExternalLink className="w-4 h-4" aria-hidden="true" />
+          </a>
         </div>
       </section>
 
