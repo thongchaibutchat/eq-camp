@@ -382,9 +382,46 @@ export function applyExtraction(base: Camp, r: any): ExtractResult {
   return { camp: norm, applied, missing, warnings };
 }
 // เติม durationMode ให้ข้อมูลรุ่นเก่า (ก่อนมีฟิลด์นี้) แล้ว normalize
+// งานที่เปิดจากไฟล์/ทีม/รุ่นเก่า อาจมีค่าผิดชนิด (ตัวเลขเป็นข้อความ, null, "abc") → แปลงเฉพาะที่อ่านได้แน่นอน
+// อ่านไม่ได้ = ค่าว่างของงานใหม่ (จำนวนคน/ราคา = 0 → หน้าตรวจเตือนให้กรอก) ไม่เดา และไม่ปล่อย NaN/undefined ลงเอกสาร
+const NUM_FIELDS: (keyof Camp)[] = ['students', 'teachers', 'days', 'nights', 'travelHours', 'normalPrice', 'specialPrice', 'costPerPerson', 'validDays'];
+const STR_FIELDS: (keyof Camp)[] = ['docCode', 'school', 'level', 'dates', 'province', 'venue', 'venueVisit', 'contactName', 'supplierNote', 'payTerms'];
+function sanitizeTypes(out: Camp, raw: any) {
+  const b = blankCamp() as any, o = out as any;
+  for (const k of NUM_FIELDS) {
+    const v = raw?.[k];
+    let n: number | null = null;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) n = v;
+    else if (typeof v === 'string' && /^\s*[0-9๐-๙][0-9๐-๙,]*(\.[0-9๐-๙]+)?\s*$/.test(v)) n = Number(toArabic(v).replace(/[,\s]/g, ''));
+    o[k] = n === null || !Number.isFinite(n) ? b[k] : (['students', 'teachers', 'days', 'nights', 'validDays'].includes(k) ? Math.round(n) : n);
+  }
+  for (const k of STR_FIELDS) { const v = raw?.[k]; o[k] = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : b[k]; }
+  const t = typeof raw?.startTime === 'string' ? /^\s*(\d{1,2})[.:](\d{2})\s*(น\.?)?\s*$/.exec(toArabic(raw.startTime)) : null;
+  o.startTime = t && +t[1] < 24 && +t[2] < 60 ? `${t[1].padStart(2, '0')}.${t[2]}` : b.startTime;
+  for (const k of ['actImgs', 'venueImgs', 'extraActivities'] as (keyof Camp)[]) if (!Array.isArray(o[k])) o[k] = [];
+  // ช่องเสริมที่เป็นรายการ: ไม่ใช่รายการ = ไม่มี · เก็บเฉพาะรายการที่ครบรูปแบบ
+  const str = (v: any) => typeof v === 'string';
+  const day = (v: any) => Number.isInteger(v) && v >= 1;
+  const strs = (v: any) => Array.isArray(v) ? v.filter(str) : undefined;
+  const list = (k: keyof Camp, ok: (x: any) => boolean, fix: (x: any) => any = x => x) => { if (k in o) { o[k] = Array.isArray(o[k]) ? o[k].filter((x: any) => x && typeof x === 'object' && ok(x)).map(fix) : undefined; if (o[k] === undefined) delete o[k]; } };
+  for (const k of ['budgetItems', 'actsOverride'] as (keyof Camp)[]) if (k in o) { o[k] = strs(o[k]); if (o[k] === undefined) delete o[k]; }
+  if ('dayCourses' in o) { if (Array.isArray(o.dayCourses)) o.dayCourses = o.dayCourses.map((x: any) => str(x) ? x : ''); else delete o.dayCourses; }
+  list('rowEdits', x => day(x.day) && str(x.from) && (x.to === undefined || str(x.to)) && (x.time === undefined || str(x.time)), x => ({ ...x, ...(x.sub !== undefined ? { sub: strs(x.sub) || [] } : {}) }));
+  list('rowAdds', x => day(x.day) && str(x.time) && str(x.title) && x.title.trim() !== '', x => ({ ...x, ...(x.sub !== undefined ? { sub: strs(x.sub) || [] } : {}) }));
+  list('dayExtends', x => day(x.day) && str(x.end), x => ({ ...x, ...(x.ids !== undefined ? { ids: strs(x.ids) || [] } : {}) }));
+  list('dayOrders', x => day(x.day) && Array.isArray(x.keys), x => ({ day: x.day, keys: strs(x.keys) || [] }));
+  list('addons', x => str(x.code), x => ({ code: x.code, ...(x.ids !== undefined ? { ids: strs(x.ids) || [] } : {}), ...(Number.isFinite(x.minutes) && x.minutes > 0 ? { minutes: x.minutes } : {}), ...(Number.isFinite(x.price) && x.price >= 0 ? { price: x.price } : {}) }));
+  if ('quoteCustomer' in o && (!o.quoteCustomer || typeof o.quoteCustomer !== 'object' || Array.isArray(o.quoteCustomer))) delete o.quoteCustomer;
+  if ('partyTheme' in o && !str(o.partyTheme)) delete o.partyTheme;
+  if ('templateId' in o && !str(o.templateId)) delete o.templateId;
+  if ('photoSet' in o && !str(o.photoSet)) delete o.photoSet;
+  if (o.days > 30) o.days = 30;
+  if (o.nights > o.days) o.nights = Math.max(0, o.days - 1);
+}
 export function migrateCamp(raw: any): Camp {
   const out: Camp = { ...blankCamp(), ...raw, activityIds: Array.isArray(raw?.activityIds) ? mergeIds(raw.activityIds) : blankCamp().activityIds, coreSlotIds: Array.isArray(raw?.coreSlotIds) ? raw.coreSlotIds.map((x: any) => typeof x === 'string' ? mergedId(x) : x) : [], addons: Array.isArray(raw?.addons) ? raw.addons.filter((x: any) => x && typeof x.code === 'string').map((x: any) => Array.isArray(x.ids) ? { ...x, ids: mergeIds(x.ids) } : x) : [], actsOverride: Array.isArray(raw?.actsOverride) ? raw.actsOverride.filter((x: any) => typeof x === 'string') : undefined, rowEdits: Array.isArray(raw?.rowEdits) ? raw.rowEdits.filter((x: any) => x && typeof x.from === 'string' && Number.isFinite(+x.day)).map((x: any) => ({ day: +x.day, from: x.from, ...(typeof x.to === 'string' ? { to: x.to } : {}), ...(typeof x.time === 'string' ? { time: x.time } : {}), ...(Array.isArray(x.sub) ? { sub: x.sub.filter((y: any) => typeof y === 'string') } : {}) })) : undefined, partyTheme: typeof raw?.partyTheme === 'string' ? raw.partyTheme : undefined, dayCourses: Array.isArray(raw?.dayCourses) ? raw.dayCourses.map((x: any) => typeof x === 'string' ? x : '') : [], extraActivities: raw?.extraActivities || [] };
   if (raw && 'picks' in raw) out.picks = Array.isArray(raw.picks) ? raw.picks.filter((x: any) => x && (typeof x.id === 'string' || typeof x.name === 'string')).map((x: any) => ({ ...(typeof x.id === 'string' ? { id: x.id } : {}), ...(typeof x.name === 'string' ? { name: x.name } : {}), ...(typeof x.at === 'string' && x.at ? { at: x.at } : {}), ...(Number(x.min) > 0 ? { min: Number(x.min) } : {}) })) : undefined;
+  sanitizeTypes(out, raw);
   if (out.durationMode !== 'half' && out.durationMode !== 'day' && out.durationMode !== 'overnight') {
     out.durationMode = Number(out.nights) > 0 ? 'overnight' : (Number(out.days) <= 1 ? 'day' : 'overnight');
   }

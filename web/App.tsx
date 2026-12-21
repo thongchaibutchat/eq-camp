@@ -47,9 +47,9 @@ const LS_KEY = 'eqcamp.db.v1';
 
 // ---- portable "database" persistence (localStorage + JSON export/import) ----
 const u8ToB64 = (u8: Uint8Array) => { let s = ''; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); };
-const b64ToU8 = (b: string) => { const bin = atob(b); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const b64ToU8 = (b: string): Uint8Array | undefined => { let bin: string; try { bin = atob(String(b)); } catch { return undefined; } /* ภาพเสียในไฟล์งาน = ข้ามภาพนั้น */ const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
 const imgsOut = (imgs: Img[]) => imgs.map(i => ({ caption: i.caption, data: i.data ? u8ToB64(i.data) : undefined, ...(i.src ? { src: i.src } : {}) }));
-const imgsIn = (arr: any[]): Img[] => (arr || []).map(i => ({ caption: i.caption || '', data: i.data ? b64ToU8(i.data) : undefined, ...(i.src ? { src: String(i.src) } : {}) }));
+const imgsIn = (arr: any[]): Img[] => (Array.isArray(arr) ? arr : []).filter(i => i && typeof i === 'object').map(i => ({ caption: i.caption || '', data: i.data ? b64ToU8(i.data) : undefined, ...(i.src ? { src: String(i.src) } : {}) }));
 // ภาพจากไฟล์ PDF/Word ของค่ายนั้น (web/photos/<id>.jpg ที่เผยแพร่คู่กับหน้าเว็บ) — โหลดครั้งเดียวต่อภาพ
 // เปิดไฟล์เดี่ยวแบบออฟไลน์ (file://) จะโหลดไม่ได้ → เอกสารยังสร้างได้ เพียงไม่มีหน้าภาพ + ขึ้นเตือนในหน้าตรวจ
 export const PHOTO_BASE = 'photos/';
@@ -69,8 +69,9 @@ const saveLS = (obj: any) => { try { localStorage.setItem(LS_KEY, JSON.stringify
 const rehydrate = (snap: any): { camp: Camp; venues: VenueRec[]; brief?: string } => {
   // migrate ข้อมูลรุ่นเก่า (เติม durationMode) แล้วคืนภาพกลับเป็น Uint8Array
   const camp: Camp = { ...migrateCamp(snap.camp || {}), actImgs: imgsIn(snap.camp?.actImgs), venueImgs: imgsIn(snap.camp?.venueImgs),
-    extraActivities: (snap.camp?.extraActivities || []) as Activity[] };
-  return { camp, venues: (snap.customVenues || []) as VenueRec[], brief: snap.brief };
+    extraActivities: (Array.isArray(snap.camp?.extraActivities) ? snap.camp.extraActivities.filter((a: any) => a && typeof a === 'object' && typeof a.title === 'string') : []) as Activity[] };
+  // ไฟล์งาน/งานทีมที่ค่าผิดชนิด (แก้มือ/รุ่นเก่า) → เปิดได้ ไม่ค้าง
+  return { camp, venues: (Array.isArray(snap.customVenues) ? snap.customVenues.filter((v: any) => v && typeof v === 'object' && typeof v.name === 'string') : []) as VenueRec[], brief: typeof snap.brief === 'string' ? snap.brief : '' };
 };
 
 // เวอร์ชันเว็บสาธารณะ (GitHub Pages) — ใครมีลิงก์ก็สร้าง/ดาวน์โหลดไฟล์ได้ ไม่ต้องลงชื่อเข้าใช้
