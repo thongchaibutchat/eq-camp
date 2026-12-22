@@ -452,3 +452,12 @@ branch → commit → PR เข้า main; ก่อนเริ่ม `git pul
 - **บั๊กที่เจอจากการสุ่ม**: งานที่บันทึกในเครื่อง/ไฟล์ .json/งานทีม ที่ค่าผิดชนิด (เช่น `extraActivities: "x"`, `days: "abc"`, `startTime: -3`, `rowEdits: 7`, ภาพ base64 เสีย) → เว็บเดิม **จอขาวถาวร** (งานล่าสุดเก็บใน localStorage เปิดซ้ำก็ขาว) หรือเอกสารขึ้น "undefined"/"NaN วัน"
 - แก้: `migrateCamp` → `sanitizeTypes` (ตัวเลขรับเฉพาะตัวเลข/ข้อความตัวเลข รวมเลขไทย ไม่งั้น = ค่างานใหม่ (จำนวนคน/ราคา 0 → หน้าตรวจเตือน) · ข้อความ · เวลาเริ่ม HH.MM · รายการเสริม rowEdits/rowAdds/dayExtends/dayOrders/addons/dayCourses/budgetItems/actsOverride เก็บเฉพาะรายการครบรูปแบบ · days ≤ 30, nights ≤ days) · App `rehydrate`/`imgsIn`/`b64ToU8` ทนค่าเสีย
 - `npm run fuzz` (`scripts/qa/fuzz-core.ts N seed`): บรีฟสุ่ม + ค่าเสีย → readBrief → buildSchedule/compose/check → Word 4 ชนิด: ห้าม throw · เวลาไม่ย้อน · ไป-กลับไม่มีแถวกลางคืน · ไม่มี NaN/undefined/[object/{S}/⟦ · เอกสารลูกค้าไม่มีต้นทุน/กำไร — รัน 4 seed × 2,000 ผ่าน
+
+## ปรับช่วงเวลาในกำหนดการเอง (22 ธ.ค. 2569)
+- ผู้ใช้ขอ: ปรับช่วงเวลาของแต่ละรายการเองได้ — เดิมช่องเวลาเป็นข้อความอิสระ แก้แถวเดียว แถวถัดไปไม่เลื่อนตาม (เวลาทับกันเงียบ ๆ)
+- `camp.retimes?: RowRetime[]` (`{day, key, ds?, de?, ripple?}` — schema optional ไม่ต้อง migrate; `migrateCamp` กรองค่าเสีย) · **เก็บเป็นนาทีที่เลื่อน ไม่ใช่เวลาตายตัว** → แก้แถวบนภายหลัง แถวล่างที่เคยปรับยังไหลตามถูก · key = `rowKey` (คงที่แม้แก้ชื่อแถว)
+- `applyRetimes` (ใน applyEdits หลัง applyOrders): ไล่บน→ล่าง carry (ที่แถวบนดันลงมา) → ds/de ของแถว → ripple: carry += การเปลี่ยนของเวลาจบ · แถวติด `retimed` · คีย์หาย = `editMissed` · `plan.timeWarn` เตือนเฉพาะที่เกิดใหม่: เวลาจบไม่หลังเริ่ม / เกินเที่ยงคืน / ซ้อนแถวถัดไป (ต้นฉบับที่ซ้อนเองไม่เตือน) → หน้าตรวจ (soft)
+- helper: `retimeRow(c, plan, day, i, {s, e?, ripple} | null)` (เวลาที่พิมพ์ → ds/de) · `shiftDay(c, plan, day, ±นาที)` · `resetTimes(c, day)`
+- UI: `RowEditForm` = ช่อง "เริ่ม/ถึง" (type=time) + ยาว n นาที + ปุ่ม เลื่อนเร็วขึ้น/ช้าลง 15 · สั้นลง/ยาวขึ้น 15 + ติ๊ก "เลื่อนรายการถัดไปของวันนี้ตาม" (บอก n รายการ ±นาที + เวลาเลิกใหม่) · ไม่ติ๊กแล้วทับ = เตือนก่อนบันทึก · แถวไม่มีเวลาที่อ่านได้ = ช่องข้อความเดิม · `DayTools` "เลื่อนทั้งวัน −30/−15/+15/+30" + "คืนเวลาเดิมของวันนี้" · ป้าย "ปรับเวลา"
+- เปลี่ยนหลักสูตร/ระยะเวลา/แม่แบบ/ใช้งานจริงเป็นแม่แบบ = ล้าง retimes
+- ทดสอบ: `scripts/qa/e2e-retime.cjs` 24/24 (คอม+iPhone) · stress `TIME_` ทุกแม่แบบ + engine (แถวยาว +30 · แถวถัดไป +30 ทุกแถว · วันสุดท้าย −15 · คีย์หาย = แจ้ง) = 1,836 ไฟล์ · fuzz มี retimes · e2e-edit/extend/finish/picks/full ผ่าน
