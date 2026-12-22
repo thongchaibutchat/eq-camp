@@ -20,3 +20,7 @@ img[src^="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEA
 
 /* จอสัมผัส: ปุ่มเล็กอย่างน้อย 28 px ให้แตะได้แม่น (WCAG 2.5.8 ≥ 24 px) */
 @media (pointer: coarse) { button.tap, a.tap { min-height: 28px; } }
+
+/* ข้อความแจ้งผลไม่บังแถบบันทึกของหน้า NSR */
+body:has([data-savebar]) [data-toast] { bottom: 7.5rem; }
+html:has([data-savebar]) { scroll-padding-bottom: 7rem; }   /* ช่อง/ปุ่มที่เลื่อนมาหา ไม่อยู่ใต้แถบบันทึก */

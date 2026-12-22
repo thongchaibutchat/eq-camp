@@ -33,11 +33,13 @@ export interface CostLine {
   row?: number;            // แถวในชีต (1-based) เมื่ออ่านมาจากแท็บเดิม
   sheetTotal?: Num;        // ค่ารวมที่ชีตแสดง (ไว้ตรวจเทียบ)
   priceFormula?: string;   // สูตรเดิมของช่องราคาในชีต (ถ้ามี)
+  live?: number;           // เว็บคำนวณ priceFormula ได้ตรงกับชีต (ค่าตอนอ่าน) → แก้จำนวนคน/ทีมแล้วราคาบรรทัดนี้เปลี่ยนตามเหมือนในชีต
 }
 export type VatMode = 'rate' | 'fixed' | 'none';
 export interface Layout {
   infoRow: number; lineRows: number[]; subRow: number; vatRow: number; totRow: number; priceRow: number; profitRow: number; nsrRow: number; quoteRow: number;
   staffRows: number[]; staffTotRow: number; subFormula?: string; vatFormula?: string; profitFormula?: string;
+  freeRows?: number[];   // แถวว่างในตารางต้นทุนที่ยังมีสูตรรวมเงิน และอยู่ในช่วง Subtotal → เพิ่มบรรทัดลงแท็บเดิมได้
   otCol?: number;   // คอลัมน์ "คืนล่วงเวลา" ในแท็บ (1-based) — 0/ไม่มี = แท็บยังไม่มีช่องค่าล่วงเวลา
 }
 export interface SheetVals { subtotal: Num; vat: Num; total: Num; profit: Num; nsrTotal: Num; quote: Num; staffTotal: Num }
@@ -95,11 +97,11 @@ export const hintOf = (k?: LineKey) => STD_LINES.find(l => l.key === k)?.hint ||
 export function readNum(v: unknown): { n: Num; bad: boolean } {
   if (v === null || v === undefined) return { n: null, bad: false };
   if (typeof v === 'number') return Number.isFinite(v) ? { n: v, bad: false } : { n: null, bad: true };
-  const s = String(v).replace(/[฿,\s]/g, '').replace(/บาท$/, '');
+  const s = String(v).replace(/[๐-๙]/g, d => String(d.charCodeAt(0) - 0x0e50)).replace(/[฿,\s]/g, '').replace(/บาท$/, '');
   if (s === '' || s === '-') return { n: null, bad: false };
   const pct = s.endsWith('%');
   const t = pct ? s.slice(0, -1) : s;
-  if (!/^-?\d+(\.\d+)?$/.test(t)) return { n: null, bad: true };
+  if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(t)) return { n: null, bad: true };
   const n = parseFloat(t);
   return { n: pct ? n / 100 : n, bad: false };
 }
@@ -163,8 +165,73 @@ export function suggestFor(job: NsrJob, l: CostLine, staffTotal: number, staffPe
   if (k === 'vehicle') return campDays > 0 ? { value: f0(8000 * campDays / n), text: `8,000 × ${campDays} วัน ÷ ${n} คน (ต่อรถ 1 คัน)` } : null;
   return null;
 }
+// ── สูตรราคาในชีต (เช่น =sum(M8/D3)) — คำนวณสดบนเว็บ ──
+// เดิมแก้จำนวนคน/ทีมแล้วเว็บยังใช้ราคาเดิมของบรรทัดที่เป็นสูตร → NSR บนเว็บไม่ตรงกับชีตจนกว่าจะบันทึกแล้วอ่านกลับ
+// อ่านสูตรไม่ออก/อ้างช่องที่ไม่รู้จัก = คืน null (ใช้ค่าที่ชีตแสดงเหมือนเดิม ไม่เดา)
+export function evalFormula(src: string, cell: (r: number, c: number) => number | null): number | null {
+  const t = String(src || '').replace(/^=/, '').replace(/\$/g, '').match(/\d+\.?\d*|\.\d+|[A-Za-z]+\d*|[-+*\/(),:%]|\S/g) || [];
+  let i = 0; const bad = () => { throw new Error('formula'); };
+  const col = (a: string) => a.toUpperCase().split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  const ref = (x: string) => { const m = x.match(/^([A-Za-z]{1,2})(\d+)$/); return m ? { c: col(m[1]), r: +m[2] } : null; };
+  const at = (r: number, c: number): number => { const v = cell(r, c); return v == null || !Number.isFinite(v) ? bad() as never : v; };
+  const arg = (): number[] => {
+    const a = ref(t[i] || '');
+    if (a && t[i + 1] === ':') { const b = ref(t[i + 2] || ''); if (!b) bad(); i += 3; const o: number[] = []; for (let r = a.r; r <= b!.r; r++) for (let c = a.c; c <= b!.c; c++) o.push(at(r, c)); return o; }
+    return [sum()];
+  };
+  const atom = (): number => {
+    const x = t[i++]; if (x === undefined) return bad() as never;
+    if (x === '-') return -atom(); if (x === '+') return atom();
+    let v: number;
+    if (x === '(') { v = sum(); if (t[i++] !== ')') bad(); }
+    else if (/^[\d.]/.test(x)) v = parseFloat(x);
+    else if (ref(x)) { const a = ref(x)!; v = at(a.r, a.c); }
+    else {
+      const f = x.toUpperCase(); if (t[i++] !== '(') bad();
+      const a: number[][] = []; for (;;) { a.push(arg()); const d = t[i++]; if (d === ')') break; if (d !== ',') bad(); }
+      const all = a.flat();
+      if (f === 'SUM') v = all.reduce((s, n) => s + n, 0); else if (f === 'MAX') v = Math.max(...all); else if (f === 'MIN') v = Math.min(...all);
+      else if (f === 'ROUND' && a.length <= 2) { const k = 10 ** (a[1] ? a[1][0] : 0); v = Math.round(a[0][0] * k) / k; }
+      else return bad() as never;
+    }
+    while (t[i] === '%') { v /= 100; i++; } return v;
+  };
+  const mul = (): number => { let v = atom(); while (t[i] === '*' || t[i] === '/') { const o = t[i++], w = atom(); v = o === '*' ? v * w : v / w; } return v; };
+  function sum(): number { let v = mul(); while (t[i] === '+' || t[i] === '-') { const o = t[i++], w = mul(); v = o === '+' ? v + w : v - w; } return v; }
+  try { const v = sum(); return i === t.length && Number.isFinite(v) ? v : null; } catch { return null; }
+}
+// ค่าในช่องของชีต จากข้อมูลบนเว็บตอนนี้
+function cellReader(job: NsrJob): (r: number, c: number) => number | null {
+  const L = job.layout!; const byRow = new Map(job.lines.filter(l => l.row).map(l => [l.row!, l])); const st = new Map(job.staff.filter(s => s.row).map(s => [s.row!, s]));
+  const total = staffSum(job.staff); const first = L.infoRow + 1; let depth = 0;
+  const price = (l: CostLine): number | null => { if (l.live == null) return z(l.price); if (depth > 12) return null; depth++; const v = evalFormula(l.priceFormula!, cell); depth--; return v == null ? null : Math.abs(v - l.live) > 1e-9 ? v : z(l.price); };
+  const cell = (r: number, c: number): number | null => {
+    if (r === L.infoRow && c === 4) return z(job.participants); if (r === L.infoRow && c === 5) return z(job.teachers);
+    if (r === L.priceRow && c === 5) return z(job.price);
+    if (c >= 3 && c <= 5 && r > first && r < L.subRow) {
+      const l = byRow.get(r); if (!l) return 0;
+      if (c === 4) return z(l.qty); if (c === 5 && l.sheetTotal != null) return l.sheetTotal;
+      const p = price(l); return p == null ? null : c === 3 ? p : p * z(l.qty);
+    }
+    if (c >= 9 && c <= 15) {
+      if (r === L.staffTotRow) return c === 10 ? total.people : c === 13 ? total.total : null;
+      const s = st.get(r); if (!s) return null;
+      if (c === 13) return staffPay(s); if (L.otCol && c === L.otCol) return z(s.ot ?? null); if (L.otCol && c === L.otCol + 1) return staffOT(s);
+      return c === 9 ? z(s.rate) : c === 10 ? z(s.people) : c === 11 ? z(s.days) : c === 12 ? z(s.advance) : null;
+    }
+    return null;
+  };
+  return cell;
+}
+function applyLive(job: NsrJob): NsrJob {
+  if (!job.layout || !job.lines.some(l => l.live != null)) return job;
+  const cell = cellReader(job); let hit = false;
+  const lines = job.lines.map(l => { if (l.live == null || !l.priceFormula) return l; const v = evalFormula(l.priceFormula, cell); if (v == null || Math.abs(v - l.live) <= 1e-9) return l; hit = true; return { ...l, price: v }; });
+  return hit ? { ...job, lines } : job;
+}
 // บรรทัดที่ใช้สูตรแนะนำ → ค่าใหม่ทุกครั้งที่ข้อมูลเปลี่ยน (เรียงลำดับให้ค่าวิทยากรมาก่อนเบี้ยเลี้ยง)
-export function applyAuto(job: NsrJob): NsrJob {
+export function applyAuto(job0: NsrJob): NsrJob {
+  const job = applyLive(job0);
   if (!job.lines.some(l => l.auto)) return job;
   const st = staffSum(job.staff); const lines = job.lines.map(l => ({ ...l }));
   const order: LineKey[] = ['trainer', 'allowance', 'trainerTravel', 'shipping', 'foreign', 'vehicle', 'trainerRoom', 'teacher'];
@@ -261,10 +328,15 @@ export function parseNsrTab(title: string, grid: Grid, sheetId?: number, index?:
   const subR = find(0, /รวมต้นทุนก่อนภาษี/);
   if (head < 0 || lineHead < 0 || subR < 0) return null;
   const info = head + 1;
-  const lines: CostLine[] = []; const lineRows: number[] = [];
+  const lines: CostLine[] = []; const lineRows: number[] = []; const freeRows: number[] = [];
+  const sumRange = String(cell(subR, 4).f || '').replace(/[\s$]/g, '').match(/^=SUM\(E(\d+):E(\d+)\)$/i);
   for (let r = lineHead + 1; r < subR; r++) {
     const label = txt(r, 1); const p = num(r, 2, `ราคา "${label}"`), q = num(r, 3, `จำนวน "${label}"`);
-    if (!label && p == null && q == null) continue;
+    if (!label && p == null && q == null) {
+      const f = String(cell(r, 4).f || '').replace(/[\s$]/g, '').toUpperCase(), n = r + 1;
+      if (sumRange && n >= +sumRange[1] && n <= +sumRange[2] && (f.includes(`C${n}*D${n}`) || f.includes(`D${n}*C${n}`))) freeRows.push(n);
+      continue;
+    }
     const tot = readNum(cell(r, 4).v).n;
     lines.push({ label: label || '(ไม่มีชื่อรายการ)', price: p, qty: q, key: keyOf(label), row: r + 1, sheetTotal: cell(r, 4).f ? null : tot, priceFormula: cell(r, 2).f || undefined });
     lineRows.push(r + 1);
@@ -290,14 +362,22 @@ export function parseNsrTab(title: string, grid: Grid, sheetId?: number, index?:
   if (participants == null) warnings.push('ไม่พบจำนวนผู้เข้าร่วมในแท็บ');
   const price = num(priceR, 4, 'ราคาขาย');
   if (priceR < 0) warnings.push('ไม่พบแถวราคาขาย');
-  return {
+  const job: NsrJob = {
     id: 'tab:' + (sheetId ?? title), tab: title, sheetId, index,
     name: txt(info, 1), province: txt(info, 2), participants, teachers: num(info, 4, 'จำนวนคุณครู'), note: txt(info, 5),
     staff, lines, price, vatMode, vatFixed: vatMode === 'fixed' ? vatVal : null,
-    layout: { infoRow: info + 1, lineRows, subRow: subR + 1, vatRow: vatR + 1, totRow: totR + 1, priceRow: priceR + 1, profitRow: profitR + 1, nsrRow: nsrR + 1, quoteRow: quoteR + 1, staffRows, staffTotRow: staffTotR + 1, otCol: otC >= 0 ? otC + 1 : 0, subFormula: cell(subR, 4).f || '', vatFormula: vatF, profitFormula: profitR >= 0 ? cell(profitR, 4).f || '' : '' },
+    layout: { infoRow: info + 1, lineRows, subRow: subR + 1, vatRow: vatR + 1, totRow: totR + 1, priceRow: priceR + 1, profitRow: profitR + 1, nsrRow: nsrR + 1, quoteRow: quoteR + 1, staffRows, staffTotRow: staffTotR + 1, freeRows, otCol: otC >= 0 ? otC + 1 : 0, subFormula: cell(subR, 4).f || '', vatFormula: vatF, profitFormula: profitR >= 0 ? cell(profitR, 4).f || '' : '' },
     sheet: { subtotal: num(subR, 4, 'รวมก่อนภาษี'), vat: vatVal, total: num(totR, 4, 'ต้นทุนรวม'), profit: profitR >= 0 && /กำไรจริง/.test(txt(profitR, 3)) ? num(profitR, 4, 'กำไรจริง') : null, nsrTotal: num(nsrR, 4, 'ยอด NSR'), quote: num(quoteR, 4, 'ราคาในใบเสนอราคา'), staffTotal: staffTotR >= 0 ? num(staffTotR, 12, 'รวมค่าตอบแทนทีม') : null },
     warnings
   };
+  // สูตรราคาที่เว็บคำนวณได้ "ตรงกับค่าที่ชีตแสดง" เท่านั้นจึงให้เปลี่ยนตามข้อมูล (ตรวจด้วยค่าที่ชีตแสดงก่อน แล้วค่อยเปิดใช้)
+  const read = cellReader(job); const live = new Map<CostLine, number>();
+  for (const l of lines) if (l.priceFormula) {
+    const v = evalFormula(l.priceFormula, read), raw = String(cell(l.row! - 1, 2).v), dec = (raw.replace(/[^\d.]/g, '').split('.')[1] || '').length;
+    if (v != null && Math.abs(v - z(l.price)) <= 0.5 * 10 ** -dec + Math.abs(v) * 0.002 + 1e-6) live.set(l, v);
+  }
+  live.forEach((v, l) => { l.live = v; });
+  return job;
 }
 
 // สรุปย่อสำหรับรายการค้นหา (คำนวณจากบรรทัดจริง ไม่ใช่ค่าที่ชีตแสดง)
@@ -372,28 +452,82 @@ export function jobToGrid(job0: NsrJob, stamp: string): CellOut[][] {
 }
 export const gridMeta = (job: NsrJob) => { const first = 5, last = first + job.lines.length - 1; const sub = last + 1; return { first, last, sub, vat: sub + 1, tot: sub + 2, price: sub + 3, profit: sub + 4, nsr: sub + 5, quote: sub + 6, staffTot: 3 + job.staff.length }; };
 
-// แท็บเดิม: แก้เฉพาะช่องค่าที่ผู้ใช้เปลี่ยน (ไม่แทรก/ลบแถว ไม่ทับสูตรที่ไม่ได้แตะ) — โครงบรรทัดต้องเท่าเดิม
+// แท็บเดิม: แก้เฉพาะช่องที่ผู้ใช้เปลี่ยน (ไม่แทรก/ลบแถวในชีต ไม่ทับสูตรที่ไม่ได้แตะ)
+// · ลบบรรทัด = ล้างช่องของแถวนั้น · เพิ่มบรรทัด = ลงแถวว่างที่มีสูตรรวมเงินอยู่แล้ว (รวมแถวที่เพิ่งลบ) · ไม่มีแถวว่าง → บอกทางเลือก
+// saved = งานหลังบันทึก (บรรทัดใหม่ได้เลขแถวแล้ว) ใช้เป็นฐานเทียบครั้งต่อไป
 export interface CellEdit { r: number; c: number; v: string | number; was: string }
-export function diffForTab(orig: NsrJob, cur0: NsrJob): { ok: true; edits: CellEdit[] } | { ok: false; reason: string } {
+export const NO_LABEL = '(ไม่มีชื่อรายการ)';
+const rawLabel = (l: CostLine) => (l.label === NO_LABEL ? '' : l.label);
+const sameNum = (a: Num | undefined, b: Num | undefined) => (a ?? null) === (b ?? null) || (a != null && b != null && Math.abs(a - b) < 1e-9);
+export function diffForTab(orig: NsrJob, cur0: NsrJob): { ok: true; edits: CellEdit[]; saved: NsrJob } | { ok: false; reason: string } {
   const cur = applyAuto(cur0);
   const L = orig.layout; if (!L) return { ok: false, reason: 'ไม่มีข้อมูลตำแหน่งแถวของแท็บเดิม' };
-  if (cur.lines.length !== orig.lines.length || cur.lines.some((l, i) => l.row !== orig.lines[i].row)) return { ok: false, reason: 'เพิ่ม/ลบ/สลับบรรทัด — บันทึกเป็นแท็บใหม่แทน (ไม่แทรกแถวในแท็บเดิม กันสูตรเดิมเพี้ยน)' };
   if (cur.staff.length !== orig.staff.length) return { ok: false, reason: 'เปลี่ยนจำนวนแถวตารางวิทยากร — บันทึกเป็นแท็บใหม่แทน' };
-  if (cur.vatMode !== orig.vatMode) return { ok: false, reason: 'เปลี่ยนวิธีคิดภาษี — บันทึกเป็นแท็บใหม่แทน' };
+  if (cur.vatMode !== orig.vatMode && cur.vatMode === 'rate') return { ok: false, reason: 'เปลี่ยนกลับเป็น VAT 7% ต้องใส่สูตรในชีต — บันทึกเป็นแท็บใหม่แทน' };
+  if (cur.vatMode !== orig.vatMode && !(L.vatRow > 0)) return { ok: false, reason: 'ไม่พบแถวภาษีในแท็บเดิม — บันทึกเป็นแท็บใหม่แทน' };
   const edits: CellEdit[] = [];
-  const same = (a: Num, b: Num) => (a ?? null) === (b ?? null) || (a != null && b != null && Math.abs(a - b) < 1e-9);
   const add = (r: number, c: number, a: Num | string, b: Num | string) => {
     if (typeof a === 'string' || typeof b === 'string') { if (String(a ?? '') !== String(b ?? '')) edits.push({ r, c, v: String(a ?? ''), was: String(b ?? '') }); return; }
-    if (!same(a, b)) edits.push({ r, c, v: a == null ? '' : a, was: b == null ? '' : String(b) });
+    if (!sameNum(a, b)) edits.push({ r, c, v: a == null ? '' : a, was: b == null ? '' : String(b) });
   };
   const ir = L.infoRow;
   add(ir, 2, cur.name, orig.name); add(ir, 3, cur.province, orig.province); add(ir, 4, cur.participants, orig.participants); add(ir, 5, cur.teachers, orig.teachers);
-  cur.lines.forEach((l, i) => { const o = orig.lines[i]; add(o.row!, 2, l.label, o.label); add(o.row!, 3, l.price, o.price); add(o.row!, 4, l.qty, o.qty); });
+  const old = new Map(orig.lines.map(l => [l.row!, l])); const kept = new Set(cur.lines.map(l => l.row).filter(Boolean) as number[]);
+  const gone = orig.lines.filter(l => !kept.has(l.row!));
+  const rng = String(L.subFormula || '').replace(/[\s$]/g, '').match(/^=SUM\(E(\d+):E(\d+)\)$/i);
+  // แถวที่ลงบรรทัดใหม่ได้: แถวที่เพิ่งลบ (สูตรรวมเงินยังอยู่ + อยู่ในช่วงรวม) แล้วแถวว่างเดิม
+  const slots = [...gone.filter(l => l.sheetTotal == null && rng && l.row! >= +rng[1] && l.row! <= +rng[2]).map(l => l.row!), ...(L.freeRows || []).filter(r => !kept.has(r))];
+  const fresh = cur.lines.filter(l => !l.row || !old.has(l.row));
+  if (fresh.length > slots.length) return { ok: false, reason: `แท็บเดิมมีแถวว่างไม่พอสำหรับบรรทัดที่เพิ่ม (เพิ่ม ${fresh.length} · ว่าง ${slots.length}) — เปลี่ยนชื่อบรรทัดที่ไม่ได้ใช้แทน หรือบันทึกเป็นแท็บใหม่` };
+  const rowOf = new Map<CostLine, number>(); fresh.forEach((l, i) => rowOf.set(l, slots[i]));
+  const line = (r: number, l: CostLine | null, o?: CostLine) => {
+    add(r, 2, l ? rawLabel(l) : '', o ? rawLabel(o) : '');
+    if (!(l && o && l.live != null && o.live != null)) add(r, 3, l ? l.price : null, o ? o.price : null);   // ราคาที่ยังเป็นสูตรของชีต = ชีตคำนวณเอง ไม่เขียนทับ
+    add(r, 4, l ? l.qty : null, o ? o.qty : null);
+    if (!l && o && o.sheetTotal != null) add(r, 5, null, o.sheetTotal);
+  };
+  const reused = new Set(rowOf.values());
+  for (const l of cur.lines) { const r = rowOf.get(l) || l.row!; line(r, l, old.get(r)); }
+  for (const o of gone) if (!reused.has(o.row!)) line(o.row!, null, o);
   cur.staff.forEach((s, i) => { const o = orig.staff[i]; const r = o.row!; add(r, 8, s.role, o.role); add(r, 9, s.rate, o.rate); add(r, 10, s.people, o.people); add(r, 11, s.days, o.days); add(r, 12, s.advance, o.advance); if (L.otCol) add(r, L.otCol, s.ot ?? null, o.ot ?? null); });
   if (!L.otCol && cur.staff.some((s, i) => z(s.ot ?? null) !== z(orig.staff[i].ot ?? null))) return { ok: false, reason: 'แท็บนี้ยังไม่มีช่องค่าล่วงเวลา — บันทึกเป็นแท็บใหม่แทน' };
-  if (L.priceRow > 0) add(L.priceRow, 5, cur.price, orig.price);
-  if (cur.vatMode === 'fixed' && L.vatRow > 0) add(L.vatRow, 5, cur.vatFixed ?? null, orig.vatFixed ?? null);
-  return { ok: true, edits };
+  if (L.priceRow > 0) add(L.priceRow, 5, cur.price, orig.price); else if (!sameNum(cur.price, orig.price)) return { ok: false, reason: 'ไม่พบแถวราคาขายในแท็บเดิม — บันทึกเป็นแท็บใหม่แทน' };
+  if (L.vatRow > 0 && cur.vatMode !== 'rate') {
+    const now = cur.vatMode === 'fixed' ? cur.vatFixed ?? null : 0, was = orig.vatMode === 'rate' ? orig.sheet?.vat ?? null : orig.vatMode === 'fixed' ? orig.vatFixed ?? null : 0;
+    if (cur.vatMode !== orig.vatMode) edits.push({ r: L.vatRow, c: 5, v: now == null ? 0 : now, was: was == null ? '' : String(was) }); else if (cur.vatMode === 'fixed') add(L.vatRow, 5, now, was);
+  }
+  if (edits.length > 80) return { ok: false, reason: 'แก้มากกว่า 80 ช่องในครั้งเดียว — บันทึกเป็นแท็บใหม่แทน' };
+  const lines = cur.lines.map((l, i) => { const r = rowOf.get(l) || l.row!; const { live, ...src } = cur0.lines[i]; return { ...(live != null ? cur0.lines[i] : { ...src, priceFormula: old.get(r)?.priceFormula && sameNum(old.get(r)!.price, l.price) ? src.priceFormula : undefined }), row: r }; });
+  const free = [...(L.freeRows || []), ...slots].filter((r, i, a) => a.indexOf(r) === i && !lines.some(l => l.row === r)).sort((a, b) => a - b);
+  return { ok: true, edits, saved: { ...cur0, lines, layout: { ...L, freeRows: free, lineRows: lines.map(l => l.row!).sort((a, b) => a - b) } } };
+}
+// ── รวมการแก้ 2 ฝ่าย: base = ฉบับที่เริ่มแก้ · mine = ฉบับของฉัน · fresh = ฉบับล่าสุดในชีต ──
+// ช่องที่ฉันไม่ได้แตะ = ใช้ค่าล่าสุดของชีต (เดิมช่องที่เพื่อนแก้จะถูกค่าเก่าของฉันเขียนกลับ) · แก้ช่องเดียวกันคนละค่า = conflicts (เก็บค่าของฉันไว้)
+export function mergeNsr(base: NsrJob, mine: NsrJob, fresh: NsrJob): { job: NsrJob; conflicts: string[] } | null {
+  if (mine.staff.length !== fresh.staff.length || base.staff.length !== fresh.staff.length || base.staff.some((s, i) => s.row !== fresh.staff[i].row)) return null;
+  const conflicts: string[] = []; const eq = (a: any, b: any) => (typeof a === 'string' || typeof b === 'string' ? String(a ?? '').trim() === String(b ?? '').trim() : sameNum(a, b));
+  const pick = (what: string, b: any, m: any, f: any) => { if (eq(m, b)) return f; if (!eq(f, b) && !eq(f, m)) conflicts.push(what); return m; };
+  const job: NsrJob = { ...fresh, name: pick('ชื่องาน', base.name, mine.name, fresh.name), province: pick('จังหวัด', base.province, mine.province, fresh.province),
+    participants: pick('จำนวนผู้เข้าร่วม', base.participants, mine.participants, fresh.participants), teachers: pick('จำนวนคุณครู', base.teachers, mine.teachers, fresh.teachers),
+    price: pick('ราคาขาย', base.price, mine.price, fresh.price), vatMode: pick('ภาษี', base.vatMode, mine.vatMode, fresh.vatMode), vatFixed: pick('ภาษีต่อท่าน', base.vatFixed, mine.vatFixed, fresh.vatFixed) };
+  job.staff = fresh.staff.map((f, i) => { const b = base.staff[i], m = mine.staff[i], o: any = { ...f }; for (const k of ['role', 'rate', 'people', 'days', 'advance', 'ot'] as const) o[k] = pick(`ทีม "${f.role}"`, b[k] ?? null, m[k] ?? null, f[k] ?? null); return o; });
+  const B = new Map(base.lines.map(l => [l.row!, l])), F = new Map(fresh.lines.map(l => [l.row!, l])); const lines: CostLine[] = []; const seen = new Set<number>();
+  for (const m of mine.lines) {
+    if (m.row) seen.add(m.row);
+    const b = m.row ? B.get(m.row) : undefined, f = m.row ? F.get(m.row) : undefined;
+    if (!b) { lines.push(f ? { ...m, row: undefined } : m); continue; }                          // บรรทัดที่ฉันเพิ่ม
+    if (!f) { if (['label', 'price', 'qty'].some(k => !eq((m as any)[k], (b as any)[k]))) { conflicts.push(`บรรทัด "${b.label}" ถูกลบในชีต`); lines.push({ ...m, row: undefined }); } continue; }
+    const mp = !!m.auto || m.live == null && b.live != null || !eq(m.price, b.price);
+    const o: CostLine = { ...f, label: pick(`ชื่อบรรทัด "${b.label}"`, b.label, m.label, f.label), qty: pick(`จำนวน "${b.label}"`, b.qty, m.qty, f.qty) };
+    if (mp && !(eq(m.price, f.price) && !m.auto)) { if (!eq(f.price, b.price) && b.live == null) conflicts.push(`ราคา "${b.label}"`); o.price = m.price; o.auto = m.auto; delete o.live; }
+    if (o.label !== f.label) o.key = keyOf(o.label);
+    lines.push(o);
+  }
+  for (const f of fresh.lines) if (!seen.has(f.row!)) {
+    const b = B.get(f.row!); if (!b) { lines.push(f); continue; }                                 // เพื่อนเพิ่มบรรทัด
+    if (['label', 'price', 'qty'].some(k => !eq((f as any)[k], (b as any)[k])) && b.live == null) conflicts.push(`บรรทัด "${b.label}" ที่คุณลบ`);
+  }
+  job.lines = lines; return { job, conflicts: [...new Set(conflicts)] };
 }
 export const colA1 = (c: number) => { let s = ''; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; };
 export const quoteTab = (t: string) => `'${t.replace(/'/g, "''")}'`;

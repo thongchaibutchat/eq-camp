@@ -5,6 +5,7 @@
 export interface Job { id: string; name: string; course?: string; school?: string; dates?: string; duration?: string; savedAt: string; files: number; lastFileAt?: string; snap: any;
   /** ทำเสร็จแล้ว (กด "เสร็จสิ้น") · แก้ต่อภายหลัง = กลับเป็นกำลังทำเอง */ done?: boolean; doneAt?: string; doneBy?: string;
   /** แท็บที่บันทึกล่าสุด */ tab?: string }
+import { putLS } from './store';
 const KEY = 'eqcamp.jobs.v1';
 const MAX = 150;   // เกินนี้/เต็มโควตา → ตัดงานเก่าสุด (งานของทีมยังอยู่ในศูนย์กลางครบ)
 
@@ -28,7 +29,7 @@ export const loadJobs = (): Job[] => {
 const write = (jobs: Job[]): boolean => {
   // เต็มโควตา → ตัดงานเก่าสุดทีละงานจนบันทึกได้ (งานล่าสุดสำคัญกว่า)
   let list = jobs.slice(0, MAX);
-  while (list.length) { try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch { list = list.slice(0, -1); } }
+  while (list.length) { if (putLS(KEY, JSON.stringify(list))) return true; list = list.slice(0, -1); }
   return false;
 };
 export const saveJob = (j: Omit<Job, 'files' | 'savedAt'> & { files?: number; fileMade?: boolean }): Job[] => {
