@@ -96,6 +96,8 @@ def cur_year_title(t):
     return re.sub(r'\b20\d\d\b', '{Y}', t)
 
 photos_used, venue_sets = {}, {}
+# ภาพห้ามใช้ (ลายน้ำ/ลิขสิทธิ์คนอื่น) — ไม่ฝังและไม่คัดลอกลง web/photos
+BANNED = set(json.load(open(os.path.join(ROOT, 'data', 'banned-photos.json'), encoding='utf-8'))['ids'])
 out = []
 for code in sorted(T):
     for dk in sorted(T[code]):
@@ -154,20 +156,20 @@ for code in sorted(T):
             budget = [subst(fix(x), found) for x in t['budget'] if fix(x)]
             areas = sorted(set(VENUE_AREA[v] for v in found.get('venues', set()) if VENUE_AREA[v]) | ({found['areaText']} if found.get('areaText') else set()))
             # ภาพกิจกรรม: ของไฟล์นี้ก่อน (ไม่เกิน 8) — ถ้า < 6 เติมจากไฟล์อื่นของค่ายเดียวกันให้ถึง 6
-            own = list(dict.fromkeys(t['photos']))[:8]
+            own = [h for h in dict.fromkeys(t['photos']) if h not in BANNED][:8]
             photos = list(own)
             if len(photos) < 6:
                 for dk2 in sorted(T[code]):
                     for t2 in T[code][dk2]:
                         for h in t2['photos']:
-                            if len(photos) < 6 and h not in photos: photos.append(h)
+                            if len(photos) < 6 and h not in photos and h not in BANNED: photos.append(h)
             for h in photos: photos_used[h] = True
             ven = None
             for vname, hs in t['venuePhotos'].items():
                 nm = re.sub(r'^(ภาพ)?ที่พัก\s*', '', vname).strip().rstrip('.')
                 venue_sets.setdefault(nm, {'name': nm, 'province': VENUE_AREA.get(nm, VENUE_AREA.get(nm + '.', '')), 'photos': [], 'source': t['source']})
                 for h in hs:
-                    if h not in venue_sets[nm]['photos']: venue_sets[nm]['photos'].append(h)
+                    if h not in venue_sets[nm]['photos'] and h not in BANNED: venue_sets[nm]['photos'].append(h)
                 ven = nm
             pr = t.get('price') or None
             item = {'id': t['source'], 'code': code, 'dur': dk, 'variant': t['variant'], 'source': t['source'],
