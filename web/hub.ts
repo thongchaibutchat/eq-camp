@@ -7,6 +7,7 @@
 // ความปลอดภัย: ทุกคำสั่งต้องมี "รหัสทีม" · ไม่ฝังที่อยู่/รหัสใน bundle สาธารณะ · เข้าร่วมทีมด้วยลิงก์เชิญ (#/join/…)
 // ออฟไลน์: คำสั่งเขียนเข้าคิวในเครื่อง แล้วส่งเองเมื่อกลับมาออนไลน์
 
+import { putLS } from './store';
 export interface HubMe { id: string; nick: string; role: 'admin' | 'member'; email?: string; shared?: boolean; legacy?: boolean; claimable?: boolean }
 export interface HubState { status: 'off' | 'connecting' | 'live' | 'offline' | 'error' | 'blocked'; code?: string; msg?: string; lastOk?: number; rev?: string; pending: number; me?: HubMe | null }
 type Listener = (rev: string, changed: boolean) => void;
@@ -14,7 +15,7 @@ type Listener = (rev: string, changed: boolean) => void;
 const LS = { url: 'eqcamp.hub.url', key: 'eqcamp.hub.key', name: 'eqcamp.hub.name', dev: 'eqcamp.hub.device', q: 'eqcamp.hub.queue.v1' };
 const ls = {
   get(k: string) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
-  set(k: string, v: string) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); return true; } catch { return false; } }
+  set(k: string, v: string) { try { if (v) return putLS(k, v); localStorage.removeItem(k); return true; } catch { return false; } }
 };
 // ที่อยู่ web app ฝังได้เมื่อทีมส่งมา (ไม่ลับ) — รหัสทีมไม่ฝังเด็ดขาด
 export const HUB_URL = 'https://script.google.com/macros/s/AKfycbxLIYQHufbhDLnpF_bCwXhs8ZaCqAZeVNVZJRmNshaS3jDsu7zCh8lEB_wxKcQ-k1L6KA/exec';
@@ -120,6 +121,8 @@ type QItem = { id: string; op: string; body: any; ck?: string; at: number; tries
 const queue = (): QItem[] => { try { const a = JSON.parse(ls.get(LS.q) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 export const queueOf = (op: string) => queue().filter(x => x.op === op);
 const saveQ = (q: QItem[]) => { ls.set(LS.q, q.length ? JSON.stringify(q.slice(-500)) : ''); state = { ...state, pending: q.length }; emitState(); };
+// ยกเลิกคำสั่งที่ยังไม่ได้ส่ง (ผู้ใช้กดทิ้งการแก้)
+export const dequeue = (ck: string) => { const q = queue(); if (q.some(x => x.ck === ck)) saveQ(q.filter(x => x.ck !== ck)); };
 export function enqueue(op: string, body: any, ck?: string) {
   let q = queue(); if (ck) q = q.filter(x => x.ck !== ck);
   q.push({ id: Math.random().toString(36).slice(2), op, body, ck, at: Date.now(), tries: 0 }); saveQ(q);
@@ -144,6 +147,7 @@ export async function flush() {
         it.tries++; const rest = queue().filter(x => x.id !== it.id);
         saveQ(it.tries >= 3 ? rest : [it, ...rest]);                                           // ผิดถาวร 3 ครั้ง → ทิ้ง (ไม่ค้างคิว)
         if (it.tries < 3) break;
+        qEmit(it.op, it.body, null, e);   // เลิกส่ง → บอกผู้ใช้ (เดิมหายเงียบ ๆ)
       }
     }
   } finally { flushing = false; }

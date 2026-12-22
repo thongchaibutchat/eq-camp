@@ -27,7 +27,7 @@ import { Packer } from 'docx';
 import {
   FileText, Sparkles, Calendar, Calculator, Image as ImageIcon, Download, Plus, Trash2,
   CheckCircle2, AlertTriangle, Lock, BookOpen, Layers, ChevronRight, Wand2, Eye,
-  BarChart3, History, RefreshCw, Users, X, Check, Info, ExternalLink, Copy, Search, GripVertical, RotateCcw
+  BarChart3, History, RefreshCw, Users, X, Check, Info, ExternalLink, Copy, Search, GripVertical, RotateCcw, Save
 } from 'lucide-react';
 import {
   Camp, AddonSel, DocKind, Img, Subject, Activity, Kind, DurationMode, SUBJECTS, LIB, VENUES, DOC_TYPES, PRESETS,
@@ -42,6 +42,8 @@ const KIND_ICON: Record<DocKind, React.ComponentType<{ className?: string }>> = 
 };
 const KIND_LABEL: Record<Kind, string> = { opening: 'เปิดค่าย', core: 'กิจกรรมหลัก', night: 'ภาคค่ำ', recreation: 'สันทนาการ', closing: 'ปิดค่าย' };
 
+import { putLS } from './store';
+import { getJobImgs, putJobImgs } from './job-images';
 type VenueRec = { province: string; name: string; visit: string; note: string };
 const LS_KEY = 'eqcamp.db.v1';
 
@@ -65,7 +67,7 @@ const snapshot = (camp: Camp, venues: VenueRec[], brief: string, withImages: boo
   customVenues: venues, brief
 });
 const loadLS = (): any | null => { try { const r = localStorage.getItem(LS_KEY); return r ? JSON.parse(r) : null; } catch { return null; } };
-const saveLS = (obj: any) => { try { localStorage.setItem(LS_KEY, JSON.stringify(obj)); return true; } catch { return false; } };
+const saveLS = (obj: any) => { try { return putLS(LS_KEY, JSON.stringify(obj)); } catch { return false; } };
 const rehydrate = (snap: any): { camp: Camp; venues: VenueRec[]; brief?: string } => {
   // migrate ข้อมูลรุ่นเก่า (เติม durationMode) แล้วคืนภาพกลับเป็น Uint8Array
   const camp: Camp = { ...migrateCamp(snap.camp || {}), actImgs: imgsIn(snap.camp?.actImgs), venueImgs: imgsIn(snap.camp?.venueImgs),
@@ -158,6 +160,9 @@ export default function App() {
   const [teamJobs, setTeamJobs] = useState<TeamJob[]>(() => loadTeamJobs());
   const [remoteJob, setRemoteJob] = useState<TeamJob | null>(null);
   const pushT = useRef<any>(null);
+  // งานที่รอส่งเข้าทีม (หน่วงรวมการพิมพ์) — เปลี่ยนงาน/ปิดหน้า = ส่งเข้าคิวทันที (เดิมยกเลิกทิ้ง ทีมไม่เห็นการแก้ช่วงสุดท้าย)
+  const pushRec = useRef<Job | null>(null);
+  const flushPush = (except?: string) => { const r = pushRec.current; if (!r || r.id === except) return; clearTimeout(pushT.current); pushRec.current = null; pushJob({ ...r, by: userName() } as any); };
   // เสร็จสิ้น: จำเนื้องานตอนกด "เสร็จสิ้น" — แก้เนื้องานหลังจากนั้น = กลับเป็น "กำลังทำ" เอง (เปิดดู/ดาวน์โหลดไม่นับ)
   const doneKey = useRef<string>('');
   const campKey = (c: Camp) => JSON.stringify({ ...c, actImgs: 0, venueImgs: 0 });
@@ -168,7 +173,7 @@ export default function App() {
     if (old?.done && doneKey.current && campKey(c) !== doneKey.current) { st = { done: false, doneAt: '', doneBy: '' }; doneKey.current = ''; flash('งานนี้กลับเป็น "กำลังทำ" เพราะมีการแก้ไข — กด "เสร็จสิ้น" อีกครั้งเมื่อแก้เสร็จ'); }
     const list = saveJob({ id: jobId, ...jobMeta(c), snap: sn, fileMade, ...st } as any); setJobs(list);
     const rec = list.find(j => j.id === jobId); if (rec) lastSaved.current = rec.savedAt;
-    if (rec && hubReady()) { clearTimeout(pushT.current); pushT.current = setTimeout(() => pushJob({ ...rec, by: userName() } as any), fileMade ? 0 : 2500); }
+    if (rec && hubReady()) { flushPush(rec.id); clearTimeout(pushT.current); pushRec.current = rec; pushT.current = setTimeout(() => flushPush(), fileMade ? 0 : 2500); }
   };
   const jobIdRef = useRef(jobId); jobIdRef.current = jobId;
   const jobsRef = useRef(jobs); jobsRef.current = jobs;
@@ -211,17 +216,52 @@ export default function App() {
   useEffect(() => { saveLS({ ...snapOf(camp), jobId }); }, [camp, customVenues, brief, jobId]);
   // บันทึกงานลงรายการ "งานของฉัน" เมื่อมีการแก้จริง (ไม่บันทึกแม่แบบตั้งต้นที่ยังไม่ได้แตะ)
   useEffect(() => {
+    pendingStore.current = null;
     const key = JSON.stringify({ ...camp, actImgs: 0, venueImgs: 0 });
     if (key === baseline.current && !jobs.some(j => j.id === jobId)) return;
-    const t = setTimeout(() => storeJob(camp), 700); return () => clearTimeout(t);
+    const run = () => { pendingStore.current = null; storeJob(camp); };
+    pendingStore.current = run; const t = setTimeout(run, 700); return () => clearTimeout(t);
   }, [camp, brief, jobId]);
+  // การแก้ใน 0.7 วิสุดท้าย: เปิดงานอื่น/เริ่มงานใหม่/ปิดหน้า/สลับแอป → บันทึกทันที (เดิมตัวตั้งเวลาถูกยกเลิก = การแก้ล่าสุดหาย)
+  const pendingStore = useRef<null | (() => void)>(null);
+  const flushAll = () => { const f = pendingStore.current; pendingStore.current = null; if (f) f(); flushPush(); };
+  const flushRef = useRef(flushAll); flushRef.current = flushAll;
+  useEffect(() => {
+    const go = () => flushRef.current(), vis = () => { if (document.visibilityState === 'hidden') go(); };
+    window.addEventListener('pagehide', go); document.addEventListener('visibilitychange', vis);
+    return () => { window.removeEventListener('pagehide', go); document.removeEventListener('visibilitychange', vis); };
+  }, []);
+  // ภาพที่อัปโหลดเอง: โหลดกลับเมื่อเปิดงาน แล้วเก็บทุกครั้งที่เปลี่ยน (เก็บได้หลังโหลดของเดิมเสร็จเท่านั้น — กันเขียนทับด้วยค่าว่าง)
+  const [imgsOf, setImgsOf] = useState('');
+  useEffect(() => {
+    let live = true;
+    getJobImgs(jobId).then(v => { if (!live) return;
+      if (v) setCamp(c => ({ ...c, ...(v.act && isAuto(c.actImgs) ? { actImgs: v.act } : {}), ...(v.venue && isAuto(c.venueImgs) ? { venueImgs: v.venue } : {}) }));
+      setImgsOf(jobId); });
+    return () => { live = false; };
+  }, [jobId]);
+  const imgWarn = useRef(false), hadImgs = useRef('');
+  useEffect(() => {
+    if (imgsOf !== jobId) return;
+    const act = isAuto(camp.actImgs) ? undefined : camp.actImgs, venue = isAuto(camp.venueImgs) ? undefined : camp.venueImgs;
+    if (!act && !venue && hadImgs.current !== jobId) return;   // ไม่เคยมีภาพอัปโหลดในงานนี้
+    hadImgs.current = act || venue ? jobId : '';
+    putJobImgs(jobId, { act, venue }).then(k => { if (!k && !imgWarn.current) { imgWarn.current = true; flash('เก็บภาพที่อัปโหลดไว้ในเครื่องนี้ไม่ได้ — กด "ส่งออกงาน" เพื่อเก็บงานพร้อมภาพเป็นไฟล์', false); } });
+  }, [camp.actImgs, camp.venueImgs, imgsOf, jobId]);
+  const saveNow = () => {
+    pendingStore.current = null; storeJob(camp); flushPush();
+    const okk = loadJobs().some(j => j.id === jobId) && saveLS({ ...snapOf(camp), jobId });
+    flash(okk ? `บันทึก "${jobName(camp)}" แล้ว${hubReady() ? ' — กำลังส่งเข้าทีม' : ' ในเครื่องนี้'}` : 'บันทึกในเครื่องนี้ไม่ได้ (พื้นที่เบราว์เซอร์เต็มหรือถูกปิด) — กด "ส่งออกงาน" เก็บเป็นไฟล์ไว้ก่อน', okk);
+  };
+  const saveNowRef = useRef(saveNow); saveNowRef.current = saveNow;
+  useEffect(() => { if (view !== 'build') return; const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveNowRef.current(); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [view]);
   // เริ่มงานใหม่ (งานเดิมบันทึกไว้แล้ว) / เปิดงานที่บันทึกไว้
-  const startNewJob = (c: Camp) => { curCopy.current = undefined; setJobId(newJobId()); baseline.current = JSON.stringify({ ...c, actImgs: 0, venueImgs: 0 }); doneKey.current = ''; setFinish(null); };
+  const startNewJob = (c: Camp) => { flushAll(); curCopy.current = undefined; setJobId(newJobId()); baseline.current = JSON.stringify({ ...c, actImgs: 0, venueImgs: 0 }); doneKey.current = ''; setFinish(null); };
   // ── เสร็จสิ้น ──
   const [finish, setFinish] = useState<null | 'confirm' | 'done'>(null);
   const curJob = jobs.find(j => j.id === jobId);
   const finishJob = () => {
-    clearTimeout(pushT.current);
+    clearTimeout(pushT.current); pushRec.current = null; pendingStore.current = null;
     const sn = snapOf(camp), now = new Date().toISOString();
     const list = saveJob({ id: jobId, ...jobMeta(camp), snap: sn, done: true, doneAt: now, doneBy: userName() } as any); setJobs(list);
     doneKey.current = campKey(camp);
@@ -236,7 +276,7 @@ export default function App() {
   const openJob = (j: Job, opts?: { msg?: string }) => {
     try {
       const { camp: c, venues, brief: b } = rehydrate(j.snap);
-      clearTimeout(pushT.current);   // การบันทึกที่ค้างของงานก่อนหน้าส่งตามเดิม (ผูกกับรหัสงานเดิม ไม่ไปทับงานที่เปิดใหม่)
+      if (j.id !== jobIdRef.current) flushAll(); else { pendingStore.current = null; clearTimeout(pushT.current); pushRec.current = null; }   // งานก่อนหน้า: บันทึก+ส่งส่วนที่ค้างให้ครบก่อนเปลี่ยน (ผูกกับรหัสงานเดิม)
       curCopy.current = copyOf(j); lastSaved.current = j.savedAt;
       setJobId(j.id); baseline.current = JSON.stringify({ ...c, actImgs: 0, venueImgs: 0 }); doneKey.current = j.done ? baseline.current : '';
       setCamp(c); setCustomVenues(venues); if (b !== undefined) setBrief(b); setPhotoNonce(n => n + 1); setTab('header'); setJobsOpen(false);
@@ -255,6 +295,7 @@ export default function App() {
     const id = newJobId();
     const list = saveJob({ id, name: `${rootName} (สำเนา ${no})`, course: src.course, school: src.school, dates: src.dates, duration: src.duration, snap: { ...src.snap, copyOf: info }, files: 0, done: false, doneAt: '', doneBy: '' } as any);
     setJobs(list); const r = list.find(x => x.id === id);
+    getJobImgs(src.id).then(v => { if (v) putJobImgs(id, v).then(() => { if (jobIdRef.current === id) setCamp(c => ({ ...c, ...(v.act && isAuto(c.actImgs) ? { actImgs: v.act } : {}), ...(v.venue && isAuto(c.venueImgs) ? { venueImgs: v.venue } : {}) })); }); });
     if (r) { if (hubReady()) pushJob({ ...r, by: userName() } as any); openJob(r, { msg: `ทำสำเนาแล้ว — ตอนนี้กำลังแก้ "${r.name}" (งานเดิมไม่เปลี่ยน)` }); }
   };
   const copyTeamJob = async (t: TeamJob) => {
@@ -275,7 +316,7 @@ export default function App() {
   }, []);
   const [jobsOpen, setJobsOpen] = useState(false);
   useEffect(() => { if (!jobsOpen) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setJobsOpen(false); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [jobsOpen]);
-  const deleteJob = (j: Job) => { if (!confirm(`ลบงาน "${j.name}" ออกจากรายการ${hubReady() ? 'ของทีม' : ''}? (ไฟล์ที่ดาวน์โหลดไปแล้วไม่หาย)`)) return; setJobs(removeJob(j.id)); pushDelete(j.id); setTeamJobs(t => t.map(x => x.id === j.id ? { ...x, deleted: true } : x)); if (j.id === jobId) { curCopy.current = undefined; setJobId(newJobId()); } };
+  const deleteJob = (j: Job) => { if (!confirm(`ลบงาน "${j.name}" ออกจากรายการ${hubReady() ? 'ของทีม' : ''}? (ไฟล์ที่ดาวน์โหลดไปแล้วไม่หาย)`)) return; if (j.id === jobId) pendingStore.current = null; if (pushRec.current?.id === j.id) { clearTimeout(pushT.current); pushRec.current = null; } setJobs(removeJob(j.id)); putJobImgs(j.id, {}); pushDelete(j.id); setTeamJobs(t => t.map(x => x.id === j.id ? { ...x, deleted: true } : x)); if (j.id === jobId) { curCopy.current = undefined; setJobId(newJobId()); } };
   useEffect(() => { const id = hashArg('#/job/'); if (!id) return; const loc = loadJobs().find(j => j.id === id); if (loc) openJob(loc); else if (hubReady()) openTeamJob({ id } as TeamJob); try { history.replaceState(null, '', '#/build'); } catch { /* */ } }, []);
   const fileInput = useRef<HTMLInputElement>(null);
   const aiReq = useRef(0);
@@ -962,7 +1003,7 @@ export default function App() {
 
       {/* ข้อความแจ้งผล: ลอยล่างจอ → เห็นทุกตำแหน่งที่เลื่อนอยู่ (มือถือกดปุ่มท้ายหน้าแล้วต้องเห็นผล) */}
       {banner && (
-        <div role="status" aria-live="polite" className="fixed z-50 bottom-3 left-1/2 -translate-x-1/2 w-[min(640px,calc(100%-24px))] pb-[env(safe-area-inset-bottom)]">
+        <div role="status" aria-live="polite" data-toast className="fixed z-50 bottom-3 left-1/2 -translate-x-1/2 w-[min(640px,calc(100%-24px))] pb-[env(safe-area-inset-bottom)]">
           <div className={`pl-4 pr-2 py-2.5 rounded-xl text-[14px] flex items-center justify-between gap-3 border bg-white shadow-lift ${banner.ok ? 'border-brand-mist text-brand-ink' : 'border-amber-300 text-brand-ink'}`}>
             <span className="flex items-start gap-2 min-w-0 break-words">{banner.ok ? <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" /> : <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />}<span className="min-w-0">{banner.t}</span></span>
             <button onClick={() => setBanner(null)} aria-label="ปิดข้อความ" className="tap text-sub hover:text-brand-ink p-1.5 rounded-md shrink-0"><X className="w-4 h-4" /></button>
@@ -1091,9 +1132,9 @@ export default function App() {
         <div className="bg-white rounded-2xl border border-brand-mist p-3 mb-4 shadow-card">
           <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
             <h2 className="text-[16px] font-semibold">เลือกเอกสาร</h2>
-            <div className="flex items-center gap-1.5">
-              
+            <div className="flex flex-wrap items-center gap-1.5 [&>button]:whitespace-nowrap">
               <span className="hidden sm:inline text-[12.5px] text-sub mr-1 max-w-[22rem] truncate" aria-live="polite" data-current-job={curJob?.name || ''}>{curJob ? <>{curJob.done ? 'เสร็จแล้ว' : 'กำลังแก้'} <b className="text-brand-ink font-semibold">{curJob.name}</b> · {curJob.done ? ago(curJob.doneAt || curJob.savedAt) : `บันทึกอัตโนมัติ ${ago(curJob.savedAt)}`}</> : ''}</span>
+              <button onClick={saveNow} title="บันทึกงานนี้ทันที (Ctrl+S)" className="tap px-3 py-1.5 rounded-lg bg-brand-navy text-white text-[13.5px] font-medium flex items-center gap-1.5"><Save className="w-4 h-4" />บันทึกงาน</button>
               <button onClick={() => setJobsOpen(true)} className="tap px-2.5 py-1 rounded-lg text-[13.5px] text-brand-navy font-medium hover:bg-paper">งานทั้งหมด{jobs.length ? ` (${jobs.length}${jobs.filter(j => !j.done).length ? ` · ค้าง ${jobs.filter(j => !j.done).length}` : ''})` : ''}</button>
               <button onClick={exportDB} className="tap px-2.5 py-1 rounded-lg text-[13.5px] text-sub hover:text-brand-ink hover:bg-paper">ส่งออกงาน</button>
               <button onClick={() => fileInput.current?.click()} className="tap px-2.5 py-1 rounded-lg text-[13.5px] text-sub hover:text-brand-ink hover:bg-paper">นำเข้างาน</button>

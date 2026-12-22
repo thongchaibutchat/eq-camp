@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Wand2, Search, RefreshCw, ExternalLink, Plus, Trash2, Copy, Check, AlertTriangle, Settings, Save, FilePlus, ChevronLeft, X, Phone, CalendarCheck, Scissors } from 'lucide-react';
 import {
-  NsrJob, NsrIndexRow, CostLine, StaffLine, Num, computeNsr, parseNsrTab, indexRow, newJob, jobToGrid, gridMeta, diffForTab, tabNameFor, applyAuto, keyOf, hintOf,
+  NsrJob, NsrIndexRow, CostLine, StaffLine, Num, computeNsr, parseNsrTab, indexRow, newJob, jobToGrid, gridMeta, diffForTab, tabNameFor, applyAuto, mergeNsr, keyOf, hintOf,
   STD_LINES, APPROVAL_MATRIX, APPROVAL_RULES, FAST_TRACK, NSR_MASTER_TAB, fmt, pctText, readNum, staffPay,
   approvalSteps, approvalNeed, SELF_MIN_TOTAL, staffOT, OT_RATE, SALE_STATUS, LOST_REASONS, SaleStatus, SaleStatusId, normStatus, salesSummary, needsFollow, saleValue
 } from '../src/nsr-core';
 import { Conn, TabInfo, TabData, hubConn, mcpConn, connError, sheetUrl } from './nsr-sheet';
-import { hubReady, onRev, onArea, onHubState, HubState, enqueue, onQueued, queueOf, userName, IN_CLAUDE, LIVE_WEB } from './hub';
+import { putLS } from './store';
+import { dequeue, hubReady, onRev, onArea, onHubState, HubState, enqueue, onQueued, queueOf, userName, IN_CLAUDE, LIVE_WEB } from './hub';
 import { normQ } from './Search';
 import { draftFromBrief, draftFromCamp, aiPrompt, applyAi, NsrDraft, DraftField } from '../src/nsr-brief';
 import type { Camp } from '../src/eqcamp-core';
@@ -17,9 +18,13 @@ import type { Camp } from '../src/eqcamp-core';
 
 export interface NsrPrefill { camp: Camp; brief: string }
 type Entry = { row: NsrIndexRow; job: NsrJob; local?: boolean };
-const LS_CACHE = 'eqcamp.nsr.cache.v1', LS_LOCAL = 'eqcamp.nsr.local.v1', LS_SRV = 'eqcamp.nsr.srvAt.v1', LS_STATUS = 'eqcamp.nsr.status.v1';
+const LS_CACHE = 'eqcamp.nsr.cache.v1', LS_LOCAL = 'eqcamp.nsr.local.v1', LS_DRAFT = 'eqcamp.nsr.drafts.v1', LS_OPEN = 'eqcamp.nsr.open', LS_STATUS = 'eqcamp.nsr.status.v1';
 const lsGet = (k: string) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
-const lsSet = (k: string, v: any) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const lsSet = (k: string, v: any) => putLS(k, JSON.stringify(v));
+// การแก้ที่ยังไม่ลงชีต: เก็บทุกครั้งที่พิมพ์ (คู่กับฉบับที่เริ่มแก้ base) → เปลี่ยนเมนู/รีโหลด/ปิดแท็บ/แบตหมด กลับมาแก้ต่อได้ · ลบเองเมื่อบันทึกลงชีตแล้ว
+interface Draft { id: string; base: NsrJob; job: NsrJob; at: string }
+const readDrafts = (): Draft[] => { const a = lsGet(LS_DRAFT); return Array.isArray(a) ? a.filter(d => d && d.id && d.base && d.job && Array.isArray(d.job.lines) && Array.isArray(d.job.staff)) : []; };
+const readLocal = (): NsrJob[] => { const a = lsGet(LS_LOCAL); return Array.isArray(a) ? a.filter(j => j && j.id && Array.isArray(j.lines) && Array.isArray(j.staff)) : []; };
 const card = 'bg-white rounded-xl border border-brand-mist';
 const TONE: Record<string, string> = { ok: 'text-emerald-700 bg-emerald-50 border-emerald-200', mid: 'text-sky-800 bg-sky-50 border-sky-200', warn: 'text-amber-800 bg-amber-50 border-amber-200', bad: 'text-red-700 bg-red-50 border-red-200', mute: 'text-sub bg-paper border-brand-mist' };
 const ST = (id?: string) => SALE_STATUS.find(x => x.id === id);
@@ -43,13 +48,13 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
     return m;
   });
   const [cacheAt] = useState<string>(() => lsGet(LS_CACHE)?.at || '');
-  const [local, setLocal] = useState<NsrJob[]>(() => lsGet(LS_LOCAL) || []);
+  const [local, setLocal] = useState<NsrJob[]>(readLocal);
   const [loadPct, setLoadPct] = useState<{ done: number; total: number } | null>(null);
   // สถานะการขายต่อแท็บ (sheetId → สถานะล่าสุด) — มาจากศูนย์กลางทีมพร้อมข้อมูลแท็บ
   const [statuses, setStatuses] = useState<Map<number, SaleStatus>>(() => new Map(((lsGet(LS_STATUS) || []) as any[]).map(normStatus).filter(Boolean).map(x => [x!.sheetId, x!] as [number, SaleStatus])));
-  const applyStatuses = (raw: any[]) => { const m = new Map<number, SaleStatus>(); for (const r of raw) { const x = normStatus(r); if (x) m.set(x.sheetId, x); } setStatuses(m); lsSet(LS_STATUS, [...m.values()]); };
+  const applyStatuses = (raw: any[]) => { const m = new Map<number, SaleStatus>(); for (const r of [...raw, ...queueOf('status.set').map(x => x.body?.st)]) { const x = normStatus(r); if (x) m.set(x.sheetId, x); } setStatuses(m); lsSet(LS_STATUS, [...m.values()]); };
   const [stOk, setStOk] = useState(true);   // ศูนย์กลางทีมรองรับสถานะ (รุ่น 4+)
-  const srvRef = useRef<number>(Number(lsGet(LS_SRV)) || 0);
+  const srvRef = useRef<number>(Number(lsGet(LS_CACHE)?.srv) || 0);
   // ── รายการ ──
   const [q, setQ] = useState('');
   const [fTier, setFTier] = useState('');
@@ -113,21 +118,22 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
     let since = since0;
     try {
       for (let round = 0; round < 15; round++) {
-        const r = await c.all(since);
-        const got = r.tabs.filter(t => t.grid) as TabData[];
+        const t0 = Date.now(); const r = await c.all(since);
+        const got = (r.tabs.filter(t => t.grid) as TabData[]).filter(t => (savedAt.current.get(t.title) || 0) < t0);   // คำตอบที่ขอไว้ก่อนเราบันทึก = ค่าเก่า ไม่เอามาทับ
         const known = new Set([...entriesRef.current.keys(), ...got.map(t => t.title)]);
         // ข้อมูลในเครื่องหาย/ไม่ครบ (เช่น ล้างเบราว์เซอร์) → ขอทั้งชีตใหม่
         if (since && r.tabs.some(t => !t.pending && !t.grid && t.title !== NSR_MASTER_TAB && !known.has(t.title) && !unreadRef.current.has(t.title))) { since = 0; continue; }
-        putEntries(got, r.tabs); got.forEach(applyFresh);
+        srvRef.current = r.at; putEntries(got, r.tabs); got.forEach(applyFresh);
         setTabs(r.tabs.map(({ title, sheetId, index }) => ({ title, sheetId, index })));
         applyStatuses(r.status); setStOk(true);
-        srvRef.current = r.at; lsSet(LS_SRV, r.at); setLastSync(new Date());
+        setLastSync(new Date());
         const total = r.tabs.length;
         if (!r.left) { setLoadPct(null); break; }
         setLoadPct({ done: total - r.left, total }); since = r.at;
       }
     } finally { syncRef.current = false; }
   };
+  const savedAt = useRef(new Map<string, number>());   // แท็บที่เครื่องนี้เพิ่งบันทึก (เวลาเครื่อง)
   const unreadRef = useRef<Set<string>>(new Set());   // แท็บที่ไม่ใช่รูปแบบตาราง NSR (อ่านแล้วแต่ไม่มีหัวตาราง)
   const sinceRef = useRef(0);
   // เชื่อม/เปลี่ยนการตั้งค่าศูนย์กลางทีม → ต่อใหม่
@@ -141,7 +147,8 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
       const m = new Map(prev);
       for (const t of list) { const j = parseNsrTab(t.title, t.grid, t.sheetId, t.index); if (j && t.title !== NSR_MASTER_TAB) { m.set(t.title, { job: j, row: indexRow(j) }); unreadRef.current.delete(t.title); } else { m.delete(t.title); if (t.title !== NSR_MASTER_TAB) unreadRef.current.add(t.title); } }
       if (all) { const keep = new Set(all.map(t => t.title)); for (const k of [...m.keys()]) if (!keep.has(k)) m.delete(k); }
-      lsSet(LS_CACHE, { at: new Date().toISOString(), jobs: [...m.values()].map(e => e.job) });
+      // เวลาซิงก์ (srv) เก็บก้อนเดียวกับข้อมูล — เดิมแยกกัน: ข้อมูลเขียนไม่ลงแต่เวลาเดินหน้า → เปิดใหม่เห็นค่าเก่าค้าง เหมือนที่บันทึกไว้หาย
+      if (!lsSet(LS_CACHE, { at: new Date().toISOString(), srv: srvRef.current, jobs: [...m.values()].map(e => e.job) })) { try { localStorage.removeItem(LS_CACHE); } catch { /* */ } }
       return m;
     });
   };
@@ -168,7 +175,11 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
     if (!j || j.tab !== t.title) return;
     const fresh = parseNsrTab(t.title, t.grid, t.sheetId, t.index); if (!fresh) return;
     const before = JSON.stringify((origRef.current && { ...origRef.current, warnings: [] }) || null), after = JSON.stringify({ ...fresh, warnings: [] });
-    if (before !== after) { if (dirtyRef.current) setRemote(fresh); else { setJob(clone(fresh)); setOrig(fresh); } }
+    if (before === after) return;
+    if (!dirtyRef.current || !origRef.current) { setJob(clone(fresh)); setOrig(fresh); return; }
+    // แก้ค้างอยู่ + ชีตเปลี่ยน: คนละช่อง = รวมให้เอง · ช่องเดียวกัน = ให้เลือก
+    const m = mergeNsr(origRef.current, j, fresh);
+    if (m && !m.conflicts.length) { setOrig(fresh); setJob(m.job); setRemote(null); } else setRemote(fresh);
   };
   useEffect(() => {
     if (!conn || connState !== 'live') return;
@@ -233,11 +244,46 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
   const counts = useMemo(() => { const c: Record<string, number> = { audit: 0 }; for (const e of all) { if (hideCopy && e.row.copy) continue; c[e.row.tier] = (c[e.row.tier] || 0) + 1; if (e.row.audit) c.audit++; } return c; }, [all, hideCopy]);
 
   // ── เปิด/สร้างงาน ──
-  const confirmLeave = () => !dirtyRef.current || !job || window.confirm('งานที่เปิดอยู่ยังไม่ได้บันทึก — เปิดงานอื่นและทิ้งการแก้ไข?');
-  const openEntry = (e: Entry) => { if (!confirmLeave()) return; setDraft(null); setJob(clone(e.job)); setOrig(e.local ? null : e.job); setRemote(null); setConflicts(null); setNewTab(null); setPane('calc'); try { window.scrollTo(0, 0); } catch { /* */ } };
+  // ไม่ต้องถามก่อนเปลี่ยนงาน: สิ่งที่แก้เก็บในเครื่องแล้วทุกครั้งที่พิมพ์ กลับมาเปิดแก้ต่อได้
+  const newBase = useRef('');   // งานใหม่ที่ยังไม่แตะ = ไม่เก็บ
+  const openDraft = (d: Draft, fresh?: NsrJob) => {
+    const m = fresh ? mergeNsr(d.base, d.job, fresh) : { job: d.job, conflicts: [] as string[] };
+    if (m && !m.conflicts.length) { setOrig(fresh || d.base); setJob(clone(m.job)); setRemote(null); }
+    else { setOrig(d.base); setJob(clone(d.job)); setRemote(fresh!); }
+  };
+  const openEntry = (e: Entry) => {
+    setDraft(null); setBriefOpen(false); setConflicts(null); setNewTab(null); setPane('calc');
+    const d = e.local ? undefined : readDrafts().find(x => x.id === e.job.id);
+    if (d) openDraft(d, e.job); else { newBase.current = JSON.stringify(e.job); setJob(clone(e.job)); setOrig(e.local ? null : e.job); setRemote(null); }
+    try { window.scrollTo(0, 0); } catch { /* */ }
+  };
   const startNew = () => {
-    if (!confirmLeave()) return;
-    setJob(newJob()); setOrig(null); setRemote(null); setConflicts(null); setNewTab(null); setDraft(null); setBriefOpen(false); setPane('calc');
+    const j = newJob(); newBase.current = JSON.stringify(j);
+    setJob(j); setOrig(null); setRemote(null); setConflicts(null); setNewTab(null); setDraft(null); setBriefOpen(false); setPane('calc');
+  };
+  const [drafts, setDrafts] = useState<Draft[]>(readDrafts);
+  const [keptAt, setKeptAt] = useState<Date | null>(null);   // เก็บในเครื่องล่าสุด
+  const putDrafts = (l: Draft[]) => { const okk = lsSet(LS_DRAFT, l.slice(0, 100)); setDrafts(l); return okk; };
+  const dropDraft = (id: string) => { const l = readDrafts(); if (l.some(d => d.id === id)) putDrafts(l.filter(d => d.id !== id)); };
+  const fullWarn = useRef(false);
+  const kept = (okk: boolean) => { if (okk) { setKeptAt(new Date()); fullWarn.current = false; } else { setKeptAt(null); if (!fullWarn.current) { fullWarn.current = true; flash('เก็บการแก้ในเครื่องนี้ไม่ได้ (พื้นที่เบราว์เซอร์เต็มหรือถูกปิด) — กดบันทึกลงชีตก่อนออกจากหน้านี้', true); } } };
+  useEffect(() => {
+    if (!job) return;
+    if (orig) { if (dirty) kept(putDrafts([{ id: job.id, base: orig, job, at: new Date().toISOString() }, ...readDrafts().filter(d => d.id !== job.id)])); else dropDraft(job.id); }
+    else if (JSON.stringify(job) !== newBase.current) { newBase.current = JSON.stringify(job); kept(saveLocal(job)); }
+    try { localStorage.setItem(LS_OPEN, JSON.stringify(job.id)); } catch { /* */ }
+  }, [job, orig]);
+  // กลับเข้าหน้านี้ (รีโหลด/เปลี่ยนเมนู) → เปิดงานที่แก้ค้างไว้ให้ต่อทันที
+  useEffect(() => {
+    if (openTab) return; const id = lsGet(LS_OPEN); if (!id) return;
+    const d = readDrafts().find(x => x.id === id), l = readLocal().find(x => x.id === id);
+    if (d) { openDraft(d, [...entriesRef.current.values()].find(e => e.job.id === id)?.job); setPane('calc'); }
+    else if (l) { newBase.current = JSON.stringify(l); setJob(clone(l)); setOrig(null); setPane('calc'); }
+  }, []);
+  const discard = () => {
+    if (!job || !orig || !window.confirm('ทิ้งการแก้ที่ยังไม่ลงชีต แล้วกลับไปใช้ค่าในชีต?')) return;
+    if (job.sheetId != null) dequeue('nsr:' + job.sheetId); setPendingSave(p => p === job.tab ? '' : p);
+    dropDraft(job.id); setJob(clone(remote || orig)); if (remote) setOrig(remote); setRemote(null);
   };
   // ── บรีฟ → ตารางคำนวณทั้งก้อน ──
   const [briefOpen, setBriefOpen] = useState(false);
@@ -248,12 +294,11 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
   useEffect(() => { const cl = (window as any).claude; if (cl && typeof cl.use === 'function') cl.use('sample').then((x: any) => setAiOk(!!x)).catch(() => {}); }, []);
   const history = () => [...entriesRef.current.values()].map(e => e.job);
   const loadDraft = (d: NsrDraft, ai?: { used: number; rejected: string[]; notes: string[] } | null) => {
-    const j = d.job; (j as any).tabHint = d.tabName;
+    const j = d.job; (j as any).tabHint = d.tabName; newBase.current = '';
     setJob(j); setOrig(null); setRemote(null); setConflicts(null); setNewTab(null); setDraft({ ...d, ai: ai || null }); setPane('calc');
   };
   const runBrief = async (text: string) => {
     if (!text.trim()) { flash('วางบรีฟก่อน', true); return; }
-    if (!confirmLeave()) return;
     let d = draftFromBrief(text, history());
     loadDraft(d); setBriefOpen(false);
     if (useAi && aiOk) {
@@ -268,18 +313,20 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
       finally { setBusy(''); }
     } else flash('อ่านบรีฟและคำนวณครบแล้ว — ตรวจช่องที่ “ไม่พบ” แล้วบันทึกเป็นแท็บใหม่');
   };
-  const fromCurrent = () => { const p = prefill(); if (!p || !confirmLeave()) return; loadDraft(draftFromCamp(p.camp, history(), p.brief)); flash('ดึงจากเอกสารที่ทำอยู่ + กำหนดการจริงแล้ว'); };
-  const copyAsNew = () => { if (!job) return; setDraft(null); const j = clone(job); j.id = 'new:' + Date.now().toString(36); (j as any).tabHint = 'ปรับงบ ' + (job.tab || job.name); delete j.tab; delete j.sheetId; delete j.layout; delete j.sheet; j.lines = j.lines.map(l => ({ ...l, row: undefined, sheetTotal: undefined, priceFormula: undefined })); j.staff = j.staff.map(s => ({ ...s, row: undefined })); j.warnings = []; setJob(j); setOrig(null); setNewTab(null); flash('คัดลอกเป็นงานใหม่แล้ว — บันทึกเป็นแท็บใหม่ได้'); };
+  const fromCurrent = () => { const p = prefill(); if (!p) return; loadDraft(draftFromCamp(p.camp, history(), p.brief)); flash('ดึงจากเอกสารที่ทำอยู่ + กำหนดการจริงแล้ว'); };
+  const copyAsNew = () => { if (!job) return; setDraft(null); const j = clone(job); j.id = 'new:' + Date.now().toString(36); (j as any).tabHint = 'ปรับงบ ' + (job.tab || job.name); delete j.tab; delete j.sheetId; delete j.layout; delete j.sheet; j.lines = applyAuto(job).lines.map(l => ({ ...l, row: undefined, sheetTotal: undefined, priceFormula: undefined, live: undefined })); j.staff = j.staff.map(s => ({ ...s, row: undefined })); j.warnings = []; newBase.current = JSON.stringify(j); setRemote(null); setJob(j); setOrig(null); setNewTab(null); flash('คัดลอกเป็นงานใหม่แล้ว — บันทึกเป็นแท็บใหม่ได้'); };
 
   // ── บันทึก ──
-  const saveLocal = (j: NsrJob) => { const next = [{ ...j, updated: new Date().toISOString() }, ...local.filter(x => x.id !== j.id)].slice(0, 100); setLocal(next); lsSet(LS_LOCAL, next); };
+  const saveLocal = (j: NsrJob) => { const next = [{ ...j, updated: new Date().toISOString() }, ...readLocal().filter(x => x.id !== j.id)].slice(0, 200); setLocal(next); return lsSet(LS_LOCAL, next); };
+  const dropLocal = (id: string) => { const next = readLocal().filter(x => x.id !== id); setLocal(next); lsSet(LS_LOCAL, next); };
   const SAVE_WAIT = 25000;   // หน้าจอรอบันทึกไม่เกิน 25 วิ — เกินนี้ทำต่อเบื้องหลังเอง (ส่งซ้ำได้ปลอดภัย)
   const afterSaved = (c: Conn, saved: NsrJob | null, tab = saved?.tab || '') => {
     // อ่านกลับเบื้องหลัง (สูตรในชีตคำนวณใหม่) — ไม่ทับสิ่งที่ผู้ใช้แก้ต่อระหว่างนั้น
     c.readTabs([tab]).then(([t]) => {
       if (!t) return; putEntries([t]); const f = parseNsrTab(t.title, t.grid, t.sheetId, t.index);
-      if (!f || jobRef.current?.tab !== tab) return;
-      setOrig(f); if (saved && jobRef.current === saved) setJob(clone(f));   // ผู้ใช้แก้ต่อแล้ว = คงงานไว้ (ส่วนต่างจะเป็นช่องที่ยังไม่บันทึก)
+      const cur = jobRef.current, base = saved || origRef.current; if (!f || !cur || cur.tab !== tab || !base) return;
+      const m = mergeNsr(base, cur, f);   // แก้ต่อระหว่างนั้น = คงเฉพาะช่องที่แก้ต่อ · ช่องที่คนอื่นแก้ = ใช้ค่าในชีต (ไม่เขียนกลับทับ)
+      setOrig(f); setJob(m ? m.job : clone(f));
     }).catch(() => { /* ไม่เป็นไร — รอบซิงก์ถัดไปจะได้ค่าจากชีตเอง */ });
   };
   const saveInPlace = async (force = false) => {
@@ -288,7 +335,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
     const d = diffForTab(orig, job);
     if (!d.ok) { flash(d.reason, true); return; }
     if (!d.edits.length) { flash('ยังไม่มีช่องที่เปลี่ยน'); return; }
-    const c = conn, saved = job, tab = job.tab, sid = job.sheetId, n = d.edits.length;
+    const c = conn, sent = job, saved = d.saved, tab = job.tab, sid = job.sheetId, n = d.edits.length;
     const queueIt = (why: string) => {
       enqueue('nsr.edit', { title: tab, edits: d.edits, force, sheetId: sid }, 'nsr:' + sid);
       setPendingSave(tab); flash(`${why} — เก็บการแก้ ${n} ช่องไว้ในเครื่องแล้ว ระบบจะบันทึกลงชีตเองเมื่อเชื่อมต่อได้ (ปิดหน้าได้ ไม่หาย)`);
@@ -297,7 +344,16 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
     let settled = false;
     const work = c.editCells(tab, sid, d.edits, force).then(r => {
       if (!r.ok) { if (!settled) setConflicts(r.conflicts); return 'conflict'; }
-      setOrig(clone(saved)); setConflicts(null); setRemote(null); setLastSync(new Date()); setPendingSave(p => p === tab ? '' : p);
+      savedAt.current.set(tab, Date.now());
+      const cur = jobRef.current;
+      if (cur && cur.id === sent.id) {
+        // บรรทัดที่เพิ่มใหม่ได้เลขแถวแล้ว · แก้ต่อระหว่างรอบันทึก = คงไว้เป็นการแก้รอบถัดไป
+        const rowOf = new Map(sent.lines.map((l, i) => [l, saved.lines[i]] as const));
+        setOrig(clone(saved)); setJob(cur === sent ? clone(saved) : { ...cur, layout: saved.layout, lines: cur.lines.map((l, i) => rowOf.get(l) || (!l.row && sent.lines[i] && !sent.lines[i].row ? { ...l, row: saved.lines[i].row } : l)) });
+        setConflicts(null); setRemote(null);
+      } else dropDraft(sent.id);
+      setEntries(prev => { const m = new Map(prev); const e = m.get(tab); m.set(tab, { job: clone(saved), row: { ...indexRow(saved), index: e?.row.index } }); return m; });
+       setLastSync(new Date()); setPendingSave(p => p === tab ? '' : p);
       afterSaved(c, saved); return 'ok';
     });
     const timer = new Promise<'slow'>(res => setTimeout(() => res('slow'), SAVE_WAIT));
@@ -320,14 +376,15 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
       if (jobRef.current?.tab === body.title) setConflicts(err.data?.conflicts || []);
       return;
     }
-    if (err) return;
+    if (err) { flash(`การแก้แท็บ "${body.title}" ส่งเข้าชีตไม่สำเร็จ: ${err.message} — สิ่งที่แก้ยังเก็บในเครื่องนี้ เปิดแท็บนั้นแล้วกดบันทึกอีกครั้ง`, true); return; }
+    savedAt.current.set(body.title, Date.now());
     flash(`บันทึกการแก้ที่ค้างไว้ลงแท็บ "${body.title}" แล้ว`);
     const c = connRef.current;
     if (c && jobRef.current?.tab === body.title) afterSaved(c, null, body.title);   // ฐานเทียบ = ค่าในชีตจริง (ไม่แตะสิ่งที่แก้ต่อ)
   }), []);
   const saveNewTab = async (title: string) => {
     if (!job) return;
-    if (!conn) { saveLocal(job); setNewTab(null); flash('ยังไม่ได้เชื่อมชีต — เก็บไว้ในเครื่องนี้แล้ว (ส่งเข้าชีตได้เมื่อเชื่อมแล้ว)', true); return; }
+    if (!conn) { kept(saveLocal(job)); setNewTab(null); flash('บันทึกในเครื่องนี้แล้ว — ส่งเข้าชีตได้เมื่อเชื่อมต่อทีม'); return; }
     const name = title.trim(); if (!name) return;
     if (tabs.some(t => t.title.trim() === name)) { flash('มีแท็บชื่อนี้ในชีตแล้ว — ตั้งชื่ออื่น', true); return; }
     setBusy('new');
@@ -336,11 +393,12 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
       const g = jobToGrid(job, stamp); const m = gridMeta(job);
       const fmt2 = { boldRows: [1, 2, 4, m.sub, m.tot, m.price, m.profit, m.nsr, m.quote, m.staffTot], moneyCols: [3, 4, 5], pctCells: [[m.nsr, 3]] as [number, number][], staffCols: [3, m.staffTot] as [number, number] };
       const r = await conn.createTab(name, g, 1, fmt2);
-      const [t] = await conn.readTabs([r.title]);
-      if (t) { putEntries([t]); const f = parseNsrTab(t.title, t.grid, t.sheetId, t.index); if (f) { setOrig(f); setJob(clone(f)); } }
-      setTabs(await conn.listTabs());
-      const wasLocal = local.some(x => x.id === job.id); if (wasLocal) { const next = local.filter(x => x.id !== job.id); setLocal(next); lsSet(LS_LOCAL, next); }
-      setNewTab(null); flash(`สร้างแท็บ "${r.title}" ในชีตแล้ว`);
+      const was = job; dropLocal(was.id); if (was.tab) dropDraft(was.id); setNewTab(null);
+      // สร้างสำเร็จแล้ว — อ่านกลับไม่ได้ (สัญญาณหลุด) ไม่ใช่ "สร้างไม่สำเร็จ" (เดิมบอกให้กดซ้ำ ทั้งที่แท็บอยู่ในชีตแล้ว)
+      let f: NsrJob | null = null;
+      try { const [t] = await conn.readTabs([r.title]); if (t) { putEntries([t]); f = parseNsrTab(t.title, t.grid, t.sheetId, t.index); } setTabs(await conn.listTabs()); } catch { /* รอบซิงก์ถัดไป */ }
+      if (f) { setOrig(f); setJob(clone(f)); flash(`สร้างแท็บ "${r.title}" ในชีตแล้ว`); }
+      else { setJob(null); setOrig(null); setPane('list'); flash(`สร้างแท็บ "${r.title}" ในชีตแล้ว — กำลังรออ่านกลับ จะขึ้นในรายการเอง`); clearTimeout(bgTimer.current); bgTimer.current = setTimeout(() => bgLoad(conn, 0), 4000); }
     } catch (e: any) {
       if (['net', 'offline', 'timeout', 'busy'].includes(e?.code)) { saveLocal(job); setNewTab(null); flash('ยังส่งเข้าชีตไม่ได้ (สัญญาณไม่ดี/ศูนย์กลางทีมไม่ว่าง) — เก็บงานนี้ไว้ในเครื่องแล้ว กด "บันทึกเป็นแท็บใหม่" อีกครั้งเมื่อพร้อม', true); }
       else flash('สร้างแท็บไม่สำเร็จ: ' + (conn.kind === 'mcp' ? connError(e) : e?.message), true);
@@ -359,7 +417,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
     if (!conn?.setStatus) { flash(conn ? 'ศูนย์กลางทีมยังเป็นรุ่นเก่า — สถานะเก็บในเครื่องนี้ก่อน (ให้เจ้าของชีตอัปเดตสคริปต์)' : 'ยังไม่ได้เชื่อมต่อทีม — สถานะเก็บในเครื่องนี้ก่อน', true); return; }
     try { await conn.setStatus(st); flash(`บันทึกสถานะ “${ST(st.status)?.label}” แล้ว — ทุกเครื่องในทีมเห็นภายในไม่กี่วินาที`); }
     catch (e: any) {
-      if (['net', 'offline', 'timeout'].includes(e?.code)) { enqueue('status.set', { st }, 'st:' + j.sheetId); flash('ยังไม่มีอินเทอร์เน็ต — จะส่งสถานะให้ทีมเองเมื่อกลับมาออนไลน์'); }
+      if (['net', 'offline', 'timeout', 'busy'].includes(e?.code)) { enqueue('status.set', { st }, 'st:' + j.sheetId); flash('ยังส่งสถานะไม่ได้ (สัญญาณ/ศูนย์กลางทีมไม่ว่าง) — เก็บไว้แล้ว จะส่งให้ทีมเอง'); }
       else flash('บันทึกสถานะไม่สำเร็จ: ' + (e?.message || e), true);
     }
   };
@@ -371,6 +429,16 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
   useEffect(() => { if (openTab && openedRef.current !== openTab) { const e = entries.get(openTab); if (e) { openedRef.current = openTab; openEntry(e); } } }, [openTab, entries]);
   const calc = useMemo(() => (job ? computeNsr(job) : null), [job]);
   const inPlace = job && orig && job.tab ? diffForTab(orig, job) : null;
+  const saveNow = () => {   // ปุ่ม/Ctrl+S: ลงแท็บเดิมถ้าทำได้ ไม่งั้นพาไปตั้งชื่อแท็บใหม่
+    if (!job || busy) return;
+    if (!orig) { kept(saveLocal(job)); flash('บันทึกในเครื่องนี้แล้ว'); return; }
+    if (!dirty) { flash('ไม่มีอะไรต้องบันทึก — ตรงกับชีตแล้ว'); return; }
+    if (inPlace && inPlace.ok) saveInPlace(false); else askNewTab();
+  };
+  const askNewTab = () => { if (!job) return; setNewTab(tabNameFor({ ...job, name: (job as any).tabHint || job.tab || job.name }, tabs.map(t => t.title))); setTimeout(() => { try { document.getElementById('nsr-save')?.scrollIntoView({ block: 'center' }); } catch { /* */ } }, 50); };
+  const saveNowRef = useRef(saveNow); saveNowRef.current = saveNow;
+  useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveNowRef.current(); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
+  const parked = drafts.filter(d => d.id !== job?.id);
   const isLocal = !!job && local.some(x => x.id === job.id);
 
   return (
@@ -416,6 +484,10 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
             <input value={q} onChange={e => { setQ(e.target.value); setLimit(60); }} placeholder="ค้นหาชื่องาน: โรงเรียน หลักสูตร จังหวัด" className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-brand-mist text-[15px] focus:outline-none focus:ring-2 focus:ring-brand-navy/30" />
           </label>
+          {parked.length > 0 && <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[13px]" data-parked>
+            <div className="font-semibold text-amber-900">แก้ค้างไว้ ยังไม่ลงชีต ({parked.length})</div>
+            {parked.slice(0, 5).map(d => <button key={d.id} onClick={() => { const e = [...entries.values()].find(x => x.job.id === d.id); if (e) openEntry(e); else { setDraft(null); setBriefOpen(false); setNewTab(null); setConflicts(null); openDraft(d); setPane('calc'); } }} className="tap block w-full text-left truncate underline underline-offset-2 py-1">{(d.job.name || '').trim() || d.job.tab}</button>)}
+          </div>}
           <SalesOverview s={sales} on={fSt} set={setFSt} ok={stOk} />
           <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label="กรองตามระดับ NSR">
             {[['', 'ทั้งหมด'], ...APPROVAL_MATRIX.map(m => [m.id, m.label.replace('NSR ', '').replace(' ถึงต่ำกว่า ', '–<')]), ['audit', 'สูตรชีตผิด']].map(([id, l]) => (
@@ -471,7 +543,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
                 <button onClick={() => setPane('list')} className="lg:hidden tap p-2 rounded-lg hover:bg-paper" aria-label="กลับไปรายการ"><ChevronLeft className="w-5 h-5" /></button>
                 <div className="min-w-0 mr-auto">
                   <div className="text-[18px] font-semibold truncate">{(job.name || '').trim() || job.tab || 'งานใหม่'}</div>
-                  <div className="text-[13px] text-sub">{job.tab ? <>แท็บ “{job.tab.trim()}”{dirty ? ' · มีการแก้ไขที่ยังไม่บันทึก' : ' · ตรงกับชีต'}</> : isLocal ? 'เก็บในเครื่องนี้ · ยังไม่อยู่ในชีต' : 'งานใหม่ · ยังไม่ได้บันทึก'}</div>
+                  <div className="text-[13px] text-sub">{job.tab ? <>แท็บ “{job.tab.trim()}”{dirty ? ' · มีการแก้ไขที่ยังไม่ลงชีต' : ' · ตรงกับชีต'}</> : isLocal ? 'เก็บในเครื่องนี้ · ยังไม่อยู่ในชีต' : 'งานใหม่ · เริ่มกรอกแล้วเก็บในเครื่องให้เอง'}</div>
                   {siblings.length > 0 && <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12.5px]"><span className="text-sub">งานเดียวกันในแท็บอื่น:</span>{siblings.slice(0, 6).map(e => { const st = e.job.sheetId != null ? statuses.get(e.job.sheetId) : undefined; return <button key={e.row.tab} onClick={() => openEntry(e)} className="tap px-2 py-0.5 rounded-full border border-brand-mist hover:bg-paper">{e.row.tab.trim()} · {pctText(e.row.pct)}{st ? ' · ' + ST(st.status)?.short : ''}</button>; })}</div>}
                 </div>
                 {job.tab && job.sheetId != null && tabUrl(job.sheetId) && <a href={tabUrl(job.sheetId)} target="_blank" rel="noopener" className="tap px-3 py-2 rounded-xl border border-brand-mist bg-white hover:bg-paper text-[14px] font-medium flex items-center gap-1.5"><ExternalLink className="w-4 h-4" />เปิดแท็บนี้</a>}
@@ -480,7 +552,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
 
               {remote && (
                 <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[14px] flex flex-wrap items-center gap-2" role="alert">
-                  <AlertTriangle className="w-4 h-4 text-amber-700" /><span className="flex-1 min-w-[12rem]">มีคนแก้แท็บนี้ในชีตระหว่างที่คุณแก้อยู่</span>
+                  <AlertTriangle className="w-4 h-4 text-amber-700" /><span className="flex-1 min-w-[12rem]">มีคนแก้แท็บนี้ในชีตระหว่างที่คุณแก้อยู่{orig && (() => { const m = mergeNsr(orig, job, remote); return m && m.conflicts.length ? ` — ช่องที่ชนกัน: ${m.conflicts.slice(0, 4).join(' · ')}` : ''; })()}</span>
                   <button onClick={() => { setJob(clone(remote)); setOrig(remote); setRemote(null); }} className="tap px-3 py-1.5 rounded-lg bg-brand-navy text-white text-[13.5px] font-medium">โหลดค่าจากชีต (ทิ้งที่แก้)</button>
                   <button onClick={() => setRemote(null)} className="tap px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-[13.5px]">แก้ต่อ</button>
                 </div>
@@ -488,7 +560,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
 
               {draft && calc && <DraftSummary d={draft} calc={calc} onOpenRef={t => { const e = entriesRef.current.get(t); if (e) openEntry(e); }} onClose={() => setDraft(null)} />}
               <div className="grid xl:grid-cols-[1fr_340px] gap-3 items-start">
-                <div className="space-y-3 min-w-0">
+                <div key={job.id} className="space-y-3 min-w-0">
                   <JobInfo job={job} set={p => setJob({ ...job, ...p })} />
                   <StaffTable job={job} calc={calc} set={staff => setJob({ ...job, staff })} />
                   <Lines job={job} calc={calc} set={lines => setJob({ ...job, lines })} />
@@ -505,8 +577,9 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
                   <Result calc={calc} participants={job.participants} />
                   <Approval calc={calc} participants={job.participants} />
                   {/* บันทึก */}
-                  <div className={`${card} p-4 space-y-2`}>
+                  <div id="nsr-save" className={`${card} p-4 space-y-2`}>
                     <div className="text-[15px] font-semibold">บันทึก</div>
+                    {(dirty || isLocal) && keptAt && <div className="text-[13px] text-sub flex items-center gap-1"><Check className="w-3.5 h-3.5 text-emerald-600" />เก็บในเครื่องนี้แล้ว {timeTh(keptAt)}</div>}
                     {job.tab && orig && (
                       <button onClick={() => saveInPlace(false)} disabled={(!conn && !hubReady()) || !!busy || !inPlace || !inPlace.ok || !inPlace.edits.length}
                         className="tap w-full px-3 py-2.5 rounded-xl bg-accent enabled:hover:bg-accent-deep disabled:opacity-40 text-white text-[14px] font-semibold flex items-center justify-center gap-1.5">
@@ -517,7 +590,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
                     {job.tab && pendingSave === job.tab && <div className="text-[13px] text-amber-800">มีการแก้รอส่งเข้าชีต — ระบบจะบันทึกเองเมื่อเชื่อมต่อได้</div>}
                     {job.tab && !conn && <div className="text-[13px] text-sub">{hubReady() ? 'กำลังเชื่อมต่อศูนย์กลางทีม…' : 'เชื่อมต่อทีมก่อนจึงบันทึกลงแท็บได้'}</div>}
                     {newTab == null ? (
-                      <button onClick={() => setNewTab(tabNameFor({ ...job, name: (job as any).tabHint || job.tab || job.name }, tabs.map(t => t.title)))} disabled={!!busy}
+                      <button onClick={() => { if (conn) askNewTab(); else saveNewTab(''); }} disabled={!!busy}
                         className={`tap w-full px-3 py-2.5 rounded-xl text-[14px] font-semibold flex items-center justify-center gap-1.5 ${job.tab ? 'border border-brand-mist hover:bg-paper' : 'bg-accent hover:bg-accent-deep text-white'}`}>
                         <FilePlus className="w-4 h-4" />{conn ? 'บันทึกเป็นแท็บใหม่ในชีต' : 'บันทึกในเครื่องนี้'}
                       </button>
@@ -533,11 +606,17 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
                         {conn && <div className="text-[12.5px] text-sub">สร้างแท็บใหม่ต่อจากแท็บแม่แบบ ใส่สูตรเดียวกับชีต (รวมทุกบรรทัด) — ไม่แตะแท็บอื่น</div>}
                       </form>
                     )}
-                    {isLocal && <button onClick={() => { const next = local.filter(x => x.id !== job.id); setLocal(next); lsSet(LS_LOCAL, next); setJob(null); setOrig(null); }} className="tap w-full px-3 py-2 rounded-xl text-[13.5px] text-red-700 hover:bg-red-50 flex items-center justify-center gap-1.5"><Trash2 className="w-4 h-4" />ลบงานนี้ออกจากเครื่อง</button>}
-                    {!job.tab && !isLocal && conn && <button onClick={() => { saveLocal(job); flash('เก็บไว้ในเครื่องนี้แล้ว'); }} className="tap w-full px-3 py-2 rounded-xl text-[13.5px] text-sub hover:bg-paper">เก็บไว้ในเครื่องก่อน</button>}
+                    {isLocal && <button onClick={() => { if (!window.confirm('ลบงานนี้ออกจากเครื่อง? (ยังไม่อยู่ในชีต ลบแล้วเรียกคืนไม่ได้)')) return; dropLocal(job.id); setJob(null); setOrig(null); setPane('list'); }} className="tap w-full px-3 py-2 rounded-xl text-[13.5px] text-red-700 hover:bg-red-50 flex items-center justify-center gap-1.5"><Trash2 className="w-4 h-4" />ลบงานนี้ออกจากเครื่อง</button>}
                   </div>
                 </div>
               </div>
+              {dirty && (
+                <div className="sticky bottom-3 z-20 rounded-xl border border-brand-mist bg-white shadow-lift px-3 py-2.5 flex flex-wrap items-center gap-2" data-savebar>
+                  <span className="basis-full sm:basis-0 sm:flex-1 text-[13.5px]">{inPlace && inPlace.ok ? `แก้ ${inPlace.edits.length} ช่อง` : 'แก้โครงตาราง'} ยังไม่ลงชีต{keptAt ? <span className="text-sub"> · เก็บในเครื่องแล้ว {timeTh(keptAt)}</span> : ''}</span>
+                  <button onClick={discard} disabled={!!busy} className="tap flex-1 sm:flex-none px-3 py-2 rounded-lg border border-brand-mist text-[14px] disabled:opacity-40">ทิ้งการแก้</button>
+                  <button onClick={saveNow} disabled={!!busy} className="tap flex-1 sm:flex-none px-4 py-2 rounded-lg bg-accent enabled:hover:bg-accent-deep disabled:opacity-40 text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"><Save className="w-4 h-4" />{busy === 'save' ? 'กำลังบันทึก…' : inPlace && inPlace.ok ? 'บันทึกลงชีต' : 'บันทึกเป็นแท็บใหม่…'}</button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -550,8 +629,8 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
             <p className="text-[14px] text-sub mt-1">ช่องที่คุณจะบันทึกถูกเปลี่ยนในชีตแล้ว:</p>
             <ul className="text-[13.5px] mt-2 max-h-40 overflow-auto list-disc pl-5">{conflicts.map((c, i) => <li key={i}>แถว {c.r} คอลัมน์ {String.fromCharCode(64 + c.c)} — ตอนนี้ในชีต: “{c.now || 'ว่าง'}”</li>)}</ul>
             <div className="flex flex-wrap gap-2 mt-4">
-              <button onClick={async () => { setConflicts(null); if (conn && job?.tab) { const [t] = await conn.readTabs([job.tab]); const f = t && parseNsrTab(t.title, t.grid, t.sheetId, t.index); if (f) { setOrig(f); setJob(clone(f)); putEntries([t]); } } }} className="tap px-3 py-2 rounded-lg bg-brand-navy text-white text-[14px] font-medium">โหลดค่าล่าสุดจากชีต</button>
-              <button onClick={() => saveInPlace(true)} className="tap px-3 py-2 rounded-lg border border-brand-mist text-[14px]">บันทึกทับ</button>
+              <button onClick={async () => { if (!conn || !job?.tab) return; try { const [t] = await conn.readTabs([job.tab]); const f = t && parseNsrTab(t.title, t.grid, t.sheetId, t.index); if (!f) throw new Error('ไม่พบแท็บนี้ในชีตแล้ว'); setOrig(f); setJob(clone(f)); setRemote(null); putEntries([t]); setConflicts(null); } catch (e: any) { flash('โหลดจากชีตไม่สำเร็จ: ' + (e?.message || e) + ' — สิ่งที่แก้ยังอยู่', true); } }} className="tap px-3 py-2 rounded-lg bg-brand-navy text-white text-[14px] font-medium">โหลดค่าล่าสุดจากชีต</button>
+              <button onClick={() => { setConflicts(null); saveInPlace(true); }} className="tap px-3 py-2 rounded-lg border border-brand-mist text-[14px]">บันทึกทับ</button>
               <button onClick={() => setConflicts(null)} className="tap px-3 py-2 rounded-lg text-[14px] text-sub">ยกเลิก</button>
             </div>
           </div>
@@ -561,7 +640,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
   );
 }
 
-// ช่องตัวเลข: พิมพ์ "1,200" ได้ · ว่าง = ไม่ใส่ (คิด 0 เหมือนชีต) · พิมพ์ผิดรูป = ขอบส้ม ไม่เปลี่ยนค่า
+// ช่องตัวเลข: พิมพ์ "1,200" ได้ · ว่าง = ไม่ใส่ (คิด 0 เหมือนชีต) · พิมพ์ผิดรูป = ขอบส้ม แล้วกลับเป็นค่าเดิมเมื่อออกจากช่อง (ที่เห็น = ที่จะบันทึก)
 function NumIn({ value, onChange, label, className = '', step, left }: { value: Num; onChange: (n: Num) => void; label: string; className?: string; step?: string; left?: boolean }) {
   const [s, setS] = useState(value == null ? '' : String(value));
   const [bad, setBad] = useState(false);
@@ -569,6 +648,8 @@ function NumIn({ value, onChange, label, className = '', step, left }: { value: 
   useEffect(() => { if (value !== last.current) { last.current = value; setS(value == null ? '' : String(Math.round(value * 100) / 100)); setBad(false); } }, [value]);
   return (
     <input aria-label={label} inputMode="decimal" value={s} data-step={step}
+      aria-invalid={bad || undefined} title={bad ? 'ใส่เป็นตัวเลขเท่านั้น' : undefined}
+      onBlur={() => { if (bad) { setS(value == null ? '' : String(Math.round(value * 100) / 100)); setBad(false); } }}
       onChange={e => { const t = e.target.value; setS(t); const r = readNum(t); if (r.bad) { setBad(true); return; } setBad(false); last.current = r.n; onChange(r.n); }}
       className={`w-full min-w-0 px-2 py-1.5 rounded-lg border ${left ? 'text-left px-3 py-2' : 'text-right'} tabular-nums text-[15px] text-brand-ink focus:outline-none focus:ring-2 focus:ring-brand-navy/30 ${bad ? 'border-amber-500 bg-amber-50' : 'border-brand-mist'} ${className}`} />
   );
@@ -653,14 +734,14 @@ function Lines({ job, calc, set }: { job: NsrJob; calc: ReturnType<typeof comput
         {calc.lines.map((lc, i) => {
           const l = lc.line; const k = l.key || keyOf(l.label); const h = hintOf(k);
           return (
-            <li key={i} className="py-2">
+            <li key={l.row ? 'r' + l.row : 'n' + i} className="py-2">
               <div className="flex items-center gap-1">
                 <span className="text-[12.5px] text-sub tabular-nums w-5 shrink-0">{i + 1}</span>
                 <input aria-label={`รายการ ${i + 1}`} value={l.label} onChange={e => up(i, { label: e.target.value })} className="flex-1 min-w-0 px-1.5 py-1 rounded-lg border border-transparent hover:border-brand-mist focus:border-brand-mist text-[14.5px] font-medium" />
                 <button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} aria-label={`รายละเอียด ${l.label}`} className="tap w-8 h-8 rounded-lg hover:bg-paper text-sub text-[18px] leading-none shrink-0">{open === i ? '−' : '…'}</button>
               </div>
               <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,0.8fr)_auto_minmax(0,1fr)] gap-1.5 items-center pl-6 mt-1">
-                <NumIn label={`ราคา ${l.label}`} value={l.price} onChange={n => up(i, { price: n, auto: false })} className={l.auto ? 'bg-paper' : ''} />
+                <NumIn label={`ราคา ${l.label}`} value={l.price} onChange={n => up(i, { price: n, auto: false, live: undefined })} className={l.auto ? 'bg-paper' : ''} />
                 <span className="text-sub" aria-hidden="true">×</span>
                 <NumIn label={`จำนวน ${l.label}`} value={l.qty} onChange={n => up(i, { qty: n })} />
                 <span className="text-sub" aria-hidden="true">=</span>
@@ -669,15 +750,15 @@ function Lines({ job, calc, set }: { job: NsrJob; calc: ReturnType<typeof comput
               {(lc.suggest || l.auto || l.priceFormula) && open !== i && (
                 <div className="pl-6 mt-1 text-[12.5px] text-sub flex flex-wrap items-center gap-x-2">
                   {l.auto && lc.suggest ? <span>ใช้สูตร: {lc.suggest.text} = {fmt(lc.suggest.value, 2)}</span>
-                    : lc.suggest ? <><span className={lc.diff ? 'text-amber-800' : ''}>สูตรแนะนำ: {lc.suggest.text} = {fmt(lc.suggest.value, 2)}</span><button onClick={() => up(i, { price: lc.suggest!.value, auto: true, qty: l.qty ?? 1 })} className="tap text-brand-navy font-medium underline underline-offset-2">ใช้สูตรนี้</button></>
-                    : l.priceFormula ? <span>สูตรในชีต: {l.priceFormula}</span> : null}
+                    : lc.suggest ? <><span className={lc.diff ? 'text-amber-800' : ''}>สูตรแนะนำ: {lc.suggest.text} = {fmt(lc.suggest.value, 2)}</span><button onClick={() => up(i, { price: lc.suggest!.value, auto: true, live: undefined, qty: l.qty ?? 1 })} className="tap text-brand-navy font-medium underline underline-offset-2">ใช้สูตรนี้</button></>
+                    : l.priceFormula ? <span>สูตรในชีต: {l.priceFormula}{l.live != null ? ' · เปลี่ยนตามข้อมูลให้เอง' : ''}</span> : null}
                 </div>
               )}
               {open === i && (
                 <div className="pl-6 mt-1.5 text-[13px] text-sub space-y-1">
                   {h && <div>วิธีคิด: {h}</div>}
                   {l.priceFormula && <div>สูตรในชีต: <code className="text-brand-ink">{l.priceFormula}</code>{!l.auto ? ' — แก้ราคาแล้วบันทึกจะแทนสูตรด้วยตัวเลข' : ''}</div>}
-                  {lc.suggest && <div>สูตรแนะนำ: {lc.suggest.text} = {fmt(lc.suggest.value, 2)} {l.auto ? <button onClick={() => up(i, { auto: false })} className="tap ml-1 text-brand-navy underline underline-offset-2">พิมพ์เอง</button> : <button onClick={() => up(i, { price: lc.suggest!.value, auto: true, qty: l.qty ?? 1 })} className="tap ml-1 text-brand-navy underline underline-offset-2">ใช้สูตรนี้</button>}</div>}
+                  {lc.suggest && <div>สูตรแนะนำ: {lc.suggest.text} = {fmt(lc.suggest.value, 2)} {l.auto ? <button onClick={() => up(i, { auto: false })} className="tap ml-1 text-brand-navy underline underline-offset-2">พิมพ์เอง</button> : <button onClick={() => up(i, { price: lc.suggest!.value, auto: true, live: undefined, qty: l.qty ?? 1 })} className="tap ml-1 text-brand-navy underline underline-offset-2">ใช้สูตรนี้</button>}</div>}
                   {l.row && <div>แถว {l.row} ในชีต</div>}
                   <button onClick={() => { set(job.lines.filter((_, k) => k !== i)); setOpen(null); }} className="tap text-red-700 flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" />ลบบรรทัดนี้</button>
                 </div>
