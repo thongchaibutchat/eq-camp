@@ -33,7 +33,7 @@ import {
   Camp, AddonSel, DocKind, Img, Subject, Activity, Kind, DurationMode, SUBJECTS, LIB, VENUES, DOC_TYPES, PRESETS,
   packDocx, FONT_FACE_CSS, blankCamp, fromPreset, parseBrief, parseDuration, migrateCamp, normalizeDuration, applyExtraction, buildSchedule, compose, check, isReady, subjectPool, buildDoc, fileName, money, staffText, defaultActs, defaultCourseActs, COURSES, LETTERHEADS, regionOf, Region, coursePhotoIds, hasCoursePhotos, courseDataset, courseById, docCodeFor, photoIdsFor, photoSetsFor, photoCaption, venuePhotoSetFor, venueCaption, venuePhotoCat, VENUE_PHOTO_LABEL, VenueEntry, CAT_ACTS, venueDirectory, durKeyLabel, durKeyOf, CoverSec, templatesOf, realCaption, readBrief, briefFields, cleanBrief, BriefField, BRAND, STEAM_GALLERY, letterheadFor, isSteamProgram, courseShortTh,
   showTeachers, notionActsInPlan, actStandard, notionActFor, courseLabel, dayCourseOf, scheduleActs, actInSchedule, PARTY_THEMES, isPartyRow, ADDON_COURSES, addonActivities, addonRowTitle, withAddonPrice, addonPriceNote, dayEndOf, parseHM, extendOptions
-, moveRow, resetOrder
+, moveRow, resetOrder, retimeRow, shiftDay, resetTimes
 } from '../src/eqcamp-core';
 import { FONT_REG_B64 } from '../src/font-data';
 
@@ -495,7 +495,7 @@ export default function App() {
   const changeDuration = (mode: DurationMode, days = 1, nights = 0) => {
     const hadBudget = !!(camp.budgetItems && camp.budgetItems.length);
     // ระยะเวลาเปลี่ยน → ค่าที่พัก/มื้ออาหารในงบเปลี่ยน: คืนรายการงบเป็นอัตโนมัติ กันตัวเลขค้างผิด
-    setCamp(c => normalizeDuration({ ...c, durationMode: mode, days, nights, budgetItems: undefined, templateId: undefined, rowEdits: undefined, actsOverride: undefined, dayExtends: undefined, rowAdds: undefined, dayOrders: undefined, picks: c.picks?.map(({ at, ...p }) => p) }));
+    setCamp(c => normalizeDuration({ ...c, durationMode: mode, days, nights, budgetItems: undefined, templateId: undefined, rowEdits: undefined, actsOverride: undefined, dayExtends: undefined, rowAdds: undefined, retimes: undefined, dayOrders: undefined, picks: c.picks?.map(({ at, ...p }) => p) }));
     const label = mode === 'half' ? 'ครึ่งวัน' : mode === 'day' ? `${days} วัน (ไป-กลับ)` : `${days} วัน ${nights} คืน`;
     flash(`ปรับระยะเวลาเป็น ${label} — จัดกำหนดการใหม่แล้ว${hadBudget ? ' · รายการงบกลับเป็นอัตโนมัติ (แก้ได้อีกครั้งในขั้นราคา & งบ)' : ''}`);
   };
@@ -503,7 +503,7 @@ export default function App() {
   const changeCourse = (code: string) => {
     if (!code) { set({ courseCode: undefined, activityIds: defaultActs(camp.subject), coreSlotIds: [] }); flash('กลับไปใช้คลังกิจกรรมตามวิชา (ไม่ผูกหลักสูตร)'); return; }
     const co = COURSES.find(c => c.code === code)!;
-    set({ courseCode: code, subject: co.family as Subject, docCode: docCodeFor(code), activityIds: defaultCourseActs(code), coreSlotIds: [], templateId: undefined, budgetItems: undefined, rowEdits: undefined, actsOverride: undefined, dayExtends: undefined, rowAdds: undefined, dayOrders: undefined, picks: camp.picks?.map(({ at, ...p }) => p) });
+    set({ courseCode: code, subject: co.family as Subject, docCode: docCodeFor(code), activityIds: defaultCourseActs(code), coreSlotIds: [], templateId: undefined, budgetItems: undefined, rowEdits: undefined, actsOverride: undefined, dayExtends: undefined, rowAdds: undefined, retimes: undefined, dayOrders: undefined, picks: camp.picks?.map(({ at, ...p }) => p) });
     const nT = templatesOf(code).length;
     flash(nT ? `เลือก "${co.name}" (${code}) — ใช้แม่แบบโปรแกรมจริงของทีม + ภาพจากไฟล์ของค่ายนี้` : `เลือก "${co.name}" (${code}) — ยังไม่มีแม่แบบจริง ระบบจัดจากคลังกิจกรรม (รอตรวจ)`);
   };
@@ -544,7 +544,7 @@ export default function App() {
     try {
       const p = await openPast(job); const tpl = p.camp.pastTpl || p.tpl;
       if (tpl.dur !== durKeyOf(camp) || (p.camp.courseCode && p.camp.courseCode !== camp.courseCode)) { flash(`โปรแกรมนี้อ่านได้เป็น ${durKeyLabel(tpl.dur)} — ระยะเวลาไม่ตรงกับงานนี้ จึงยังไม่ได้ใช้เป็นแม่แบบ`, false); return; }
-      set({ pastTpl: tpl, pastRef: p.camp.pastRef, templateId: undefined, rowEdits: undefined, actsOverride: undefined, budgetItems: undefined, dayOrders: undefined, dayExtends: undefined, rowAdds: undefined, picks: camp.picks?.map(({ at, ...x }) => x) });
+      set({ pastTpl: tpl, pastRef: p.camp.pastRef, templateId: undefined, rowEdits: undefined, actsOverride: undefined, budgetItems: undefined, dayOrders: undefined, dayExtends: undefined, rowAdds: undefined, retimes: undefined, picks: camp.picks?.map(({ at, ...x }) => x) });
       flash('ใช้โปรแกรมจริงเป็นแม่แบบแล้ว — ชื่อโรงเรียน/ที่พัก/ราคาเป็นของงานนี้');
     } catch (e: any) { flash(e?.message || 'เปิดโปรแกรมนี้ไม่ได้', false); }
   };
@@ -1427,7 +1427,7 @@ export default function App() {
                   {camp.courseCode && (templatesOf(camp.courseCode).length > 0) && (
                     <div className="border border-brand-mist rounded-xl p-3 space-y-2 bg-white">
                       <div className="text-[13px] text-sub">แม่แบบที่ใช้</div>
-                      <select value={camp.templateId === 'engine' ? 'engine' : (plan.tpl && plan.tpl.exact ? plan.tpl.id : '')} onChange={e => set({ templateId: e.target.value || undefined, rowEdits: undefined, actsOverride: undefined, budgetItems: undefined, dayOrders: undefined, picks: camp.picks?.map(({ at, ...p }) => p) })} className={inp}>
+                      <select value={camp.templateId === 'engine' ? 'engine' : (plan.tpl && plan.tpl.exact ? plan.tpl.id : '')} onChange={e => set({ templateId: e.target.value || undefined, rowEdits: undefined, actsOverride: undefined, budgetItems: undefined, dayOrders: undefined, retimes: undefined, picks: camp.picks?.map(({ at, ...p }) => p) })} className={inp}>
                         {plan.tpl && plan.tpl.exact
                           ? plan.tpl.options.map(o => <option key={o.id} value={o.id}>แม่แบบจริง · {o.label}</option>)
                           : <option value="">ไม่มีแม่แบบ {durKeyLabel(durKeyOf(camp))} — หน้าปกจาก {plan.tpl ? plan.tpl.source.replace('__', ' · ') : '-'}</option>}
@@ -1455,11 +1455,12 @@ export default function App() {
                       <div className="divide-y divide-slate-100" data-sched-day={d.day}>
                         {d.items.map((r, i) => (
                           editRow && editRow.day === d.day && editRow.i === i
-                            ? <RowEditForm key={i} day={d.day} row={r} camp={camp} set={set} onDone={() => setEditRow(null)} />
+                            ? <RowEditForm key={i} day={d.day} i={i} plan={plan} row={r} camp={camp} set={set} onDone={() => setEditRow(null)} />
                             : <div key={r.key || i} data-row className={`group flex gap-1.5 pl-1 pr-2.5 py-1.5 text-[13px] transition-colors ${drag && drag.day === d.day ? (drag.from === i ? 'opacity-40 bg-paper' : drag.over === i ? (drag.over < drag.from ? 'shadow-[inset_0_3px_0_0_#0C2A41]' : 'shadow-[inset_0_-3px_0_0_#0C2A41]') : '') : ''}`}>
                             <button type="button" {...gripProps(d.day, i, d.items.length, `${r.time} ${r.title}`)} className="self-start shrink-0 -my-0.5 px-1 py-1.5 rounded-md text-slate-300 hover:text-brand-ink hover:bg-paper focus-visible:text-brand-ink cursor-grab active:cursor-grabbing touch-none select-none"><GripVertical size={16} /></button>
                             <span className="font-semibold text-sub w-28 shrink-0">{r.time}</span>
                             <span className="text-slate-800 flex-1 min-w-0">
+                              {r.retimed && <span className="inline-block mb-0.5 mr-1 px-1 rounded bg-brand-mist text-brand-navy text-[11px] font-semibold">ปรับเวลา</span>}
                               {r.moved && <span className="inline-block mb-0.5 mr-1 px-1 rounded bg-brand-mist text-brand-navy text-[11px] font-semibold">ย้ายแล้ว</span>}
                               {r.ext && <span className="inline-block mb-0.5 mr-1 px-1 rounded bg-brand-mist text-brand-navy text-[11px] font-semibold">ช่วงที่ขยาย</span>}
                               {r.added !== undefined && <span className="inline-block mb-0.5 mr-1 px-1 rounded bg-brand-mist text-brand-navy text-[11px] font-semibold">เพิ่มเอง</span>}
@@ -2291,6 +2292,11 @@ function DayTools({ camp, plan, day, set }: { camp: Camp; plan: ReturnType<typeo
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <EndTimeInput day={day} value={ext ? ext.end : endNow} base={baseEnd} custom={!!ext} onSet={setEnd} />
         <button onClick={() => (adding ? setAdding(false) : open())} className="tap px-3 py-1.5 rounded-lg border border-brand-mist bg-white hover:bg-white/70 font-medium">{adding ? 'ปิด' : '+ เพิ่มช่วงเวลา'}</button>
+        <span className="inline-flex items-center gap-1" role="group" aria-label={`เลื่อนเวลาทั้งวันที่ ${day}`}>
+          <span className="text-sub">เลื่อนทั้งวัน</span>
+          {[-30, -15, 15, 30].map(m => <button key={m} type="button" onClick={() => set({ retimes: shiftDay(camp, plan, day, m) })} aria-label={`เลื่อนทั้งวัน${m > 0 ? 'ช้าลง' : 'เร็วขึ้น'} ${Math.abs(m)} นาที`} className="tap px-2 py-1 rounded-md border border-brand-mist bg-white hover:bg-white/70 text-[12.5px] tabular-nums">{m > 0 ? '+' : '−'}{Math.abs(m)}</button>)}
+        </span>
+        {(camp.retimes || []).some(x => x.day === day) && <button type="button" onClick={() => set({ retimes: resetTimes(camp, day) })} className="tap text-sub underline underline-offset-2 hover:text-brand-ink">คืนเวลาเดิมของวันนี้</button>}
         {ext && <span className="text-sub">ระบบเติมกิจกรรมของหลักสูตรให้ แล้วเลื่อนพิธีปิด/เดินทางกลับไป {ext.end} น. · แตะ "แก้ไข" ที่แถวเพื่อเปลี่ยนกิจกรรม</span>}
       </div>
       {adding && (
@@ -2307,33 +2313,82 @@ function DayTools({ camp, plan, day, set }: { camp: Camp; plan: ReturnType<typeo
         </div>)}
     </div>);
 }
-function RowEditForm({ day, row, camp, set, onDone }: { day: number; row: any; camp: Camp; set: (p: Partial<Camp>) => void; onDone: () => void }) {
+const timesOf = (t: string): number[] => [...String(t || '').matchAll(/(\d{1,2})[.:](\d{2})/g)].map(m => +m[1] * 60 + +m[2]);
+const hmS = (m: number) => `${String(Math.floor(((m % 1440) + 1440) % 1440 / 60)).padStart(2, '0')}.${String(((m % 60) + 60) % 60).padStart(2, '0')}`;
+const toInput = (m: number) => hmOut(hmS(m));
+function RowEditForm({ day, i, plan, row, camp, set, onDone }: { day: number; i: number; plan: ReturnType<typeof buildSchedule>; row: any; camp: Camp; set: (p: Partial<Camp>) => void; onDone: () => void }) {
   const from = row.orig ?? row.title;
-  const [title, setTitle] = useState(row.title); const [time, setTime] = useState(row.time); const [sub, setSub] = useState((row.sub || []).join('\n'));
-  const others = (camp.rowEdits || []).filter(e => !(e.day === day && e.from === from));
   const isAdd = row.added !== undefined;
-  const save = (patch: { to?: string; time?: string; sub?: string[] } | null) => {
-    if (isAdd) {   // ช่วงที่เพิ่มเอง: แก้/ลบที่รายการ rowAdds โดยตรง
-      const arr = [...(camp.rowAdds || [])];
-      if (patch && patch.to === '') arr.splice(row.added, 1);
-      else if (patch) arr[row.added] = { day, time: patch.time || row.time, title: patch.to || row.title, sub: patch.sub };
-      set({ rowAdds: arr.length ? arr : undefined }); onDone(); return;
-    }
-    set({ rowEdits: patch ? [...others, { day, from, ...patch }] : (others.length ? others : undefined) }); onDone();
-  };
+  const t0 = timesOf(row.time); const hasEnd = t0.length > 1;
+  const key = row.key as string | undefined;
+  const cur = (camp.retimes || []).find(x => x.day === day && x.key === key);
+  const [title, setTitle] = useState(row.title); const [sub, setSub] = useState((row.sub || []).join('\n'));
+  const [freeTime, setFreeTime] = useState(row.time);
+  const [st, setSt] = useState(t0.length ? toInput(t0[0]) : ''); const [en, setEn] = useState(hasEnd ? toInput(t0[t0.length - 1]) : '');
+  const [ripple, setRipple] = useState(cur ? cur.ripple !== false : true);
+  const others = (camp.rowEdits || []).filter(e => !(e.day === day && e.from === from));
   const edited = (camp.rowEdits || []).some(e => e.day === day && e.from === from);
+  const s1 = parseHM(hmIn(st)), e1 = hasEnd ? parseHM(hmIn(en)) : null;
+  const sNow = t0[0], eNow = hasEnd ? t0[t0.length - 1] : undefined;
+  const bad = t0.length > 0 && (s1 === null || (hasEnd && (e1 === null || e1 <= s1)));
+  const delta = t0.length && !bad ? (hasEnd ? e1! - eNow! : s1! - sNow) : 0;
+  const dItems = plan.days.find(x => x.day === day)?.items || [];
+  const after = dItems.slice(i + 1).filter(r => timesOf(r.time).length > 0);
+  const next = after[0]; const nextStart = next ? timesOf(next.time)[0] : undefined;
+  const endNow = timesOf(dayEndOf({ items: dItems } as any) || '')[0];
+  const step = (ds: number, de: number) => { if (s1 !== null) setSt(toInput(s1 + ds)); if (hasEnd && e1 !== null) setEn(toInput(e1 + de)); };
+  const save = (remove = false) => {
+    const subs = sub.split('\n').map((x: string) => x.trim()).filter(Boolean);
+    const patch: Partial<Camp> = {};
+    if (remove) {
+      if (isAdd) { const arr = [...(camp.rowAdds || [])]; arr.splice(row.added, 1); patch.rowAdds = arr.length ? arr : undefined; }
+      else patch.rowEdits = [...others, { day, from, to: '' }];
+      patch.retimes = retimeRow(camp, plan, day, i, null);
+      set(patch); onDone(); return;
+    }
+    const textChanged = title.trim() !== row.title || subs.join('\n') !== (row.sub || []).join('\n') || (!t0.length && freeTime.trim() !== row.time);
+    if (isAdd) {
+      if (textChanged) { const arr = [...(camp.rowAdds || [])]; const a = arr[row.added]; arr[row.added] = { ...a, title: title.trim() || row.title, sub: subs, ...(!t0.length ? { time: freeTime.trim() || a.time } : {}) }; patch.rowAdds = arr; }
+    } else if (textChanged || edited) {
+      const prev = (camp.rowEdits || []).find(e => e.day === day && e.from === from);
+      patch.rowEdits = [...others, { day, from, to: title.trim() || row.title, sub: subs, ...(!t0.length ? { time: freeTime.trim() || row.time } : prev?.time ? { time: prev.time } : {}) }];
+    }
+    if (t0.length && !bad && (s1 !== sNow || (hasEnd && e1 !== eNow) || (cur && (cur.ripple !== false) !== ripple)))
+      patch.retimes = retimeRow(camp, plan, day, i, { s: s1!, e: hasEnd ? e1! : undefined, ripple });
+    if (Object.keys(patch).length) set(patch);
+    onDone();
+  };
+  const reset = () => { const patch: Partial<Camp> = { retimes: retimeRow(camp, plan, day, i, null) }; if (edited && !isAdd) patch.rowEdits = others.length ? others : undefined; set(patch); onDone(); };
+  const keyDown = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && !(e.target as HTMLElement).matches('textarea')) save(); if (e.key === 'Escape') onDone(); };
+  const btn = 'tap px-2.5 py-1 rounded-md border border-brand-mist bg-white text-[12.5px] hover:bg-paper';
   return (
-    <div className="px-2.5 py-2.5 bg-paper space-y-2">
-      <div className="grid gap-2 sm:grid-cols-[9rem_1fr]">
-        <input value={time} onChange={e => setTime(e.target.value)} aria-label="เวลา" className="border border-brand-mist rounded-lg px-2.5 py-2 text-[14px] bg-white" />
-        <input autoFocus value={title} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save({ to: title.trim() || row.title, time: time.trim() || row.time, sub: sub.split('\n').map(x => x.trim()).filter(Boolean) }); if (e.key === 'Escape') onDone(); }} aria-label="ชื่อรายการ" list={`acts-d${day}`} className="border border-brand-mist rounded-lg px-2.5 py-2 text-[14px] bg-white" />
-      </div>
+    <div className="px-2.5 py-2.5 bg-paper space-y-2" onKeyDown={keyDown}>
+      {t0.length > 0 ? (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-[12.5px] text-sub">เริ่ม<input type="time" step={300} value={st} onChange={e => setSt(e.target.value)} aria-label="เวลาเริ่ม" className="mt-0.5 block w-[7.5rem] border border-brand-mist rounded-lg px-2 py-1.5 text-[14px] text-brand-ink bg-white" /></label>
+            {hasEnd && <label className="text-[12.5px] text-sub">ถึง<input type="time" step={300} value={en} onChange={e => setEn(e.target.value)} aria-label="เวลาจบ" className="mt-0.5 block w-[7.5rem] border border-brand-mist rounded-lg px-2 py-1.5 text-[14px] text-brand-ink bg-white" /></label>}
+            {hasEnd && s1 !== null && e1 !== null && e1 > s1 && <span className="text-[12.5px] text-sub pb-2">ยาว {e1 - s1} นาที</span>}
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="ปรับเวลาด่วน">
+            <button type="button" onClick={() => step(-15, -15)} className={btn}>เลื่อนเร็วขึ้น 15</button>
+            <button type="button" onClick={() => step(15, 15)} className={btn}>เลื่อนช้าลง 15</button>
+            {hasEnd && <button type="button" onClick={() => step(0, -15)} className={btn}>สั้นลง 15</button>}
+            {hasEnd && <button type="button" onClick={() => step(0, 15)} className={btn}>ยาวขึ้น 15</button>}
+          </div>
+          {after.length > 0 && <label className="flex items-start gap-2 text-[13px]"><input type="checkbox" checked={ripple} onChange={e => setRipple(e.target.checked)} className="mt-0.5" />
+            <span>เลื่อนรายการถัดไปของวันนี้ตาม{delta && ripple ? <span className="text-sub"> — {after.length} รายการจะ{delta > 0 ? 'ช้าลง' : 'เร็วขึ้น'} {Math.abs(delta)} นาที{endNow !== undefined ? ` · เลิก ${hmS(endNow + delta)} น.` : ''}</span> : null}</span></label>}
+          {bad && <div className="text-[12.5px] text-rose-700">เวลาจบต้องหลังเวลาเริ่ม</div>}
+          {!bad && (!ripple || !after.length) && hasEnd && e1 !== null && nextStart !== undefined && e1 > nextStart && <div className="text-[12.5px] text-amber-800">ช่วงนี้จะจบ {hmS(e1)} น. ทับรายการถัดไปที่เริ่ม {hmS(nextStart)} น. — ติ๊ก "เลื่อนรายการถัดไป" หรือปรับเวลาให้พอดี</div>}
+        </div>
+      ) : <input value={freeTime} onChange={e => setFreeTime(e.target.value)} aria-label="เวลา" className="w-[9rem] border border-brand-mist rounded-lg px-2.5 py-2 text-[14px] bg-white" />}
+      <input autoFocus value={title} onChange={e => setTitle(e.target.value)} aria-label="ชื่อรายการ" list={`acts-d${day}`} className="w-full border border-brand-mist rounded-lg px-2.5 py-2 text-[14px] bg-white" />
       <textarea value={sub} onChange={e => setSub(e.target.value)} rows={Math.min(4, Math.max(1, sub.split('\n').length))} placeholder="รายละเอียดใต้รายการ (บรรทัดละ 1 ข้อ ไม่ใส่ก็ได้)" aria-label="รายละเอียด" className="w-full border border-brand-mist rounded-lg px-2.5 py-2 text-[13.5px] bg-white" />
       <div className="flex flex-wrap gap-2 text-[13.5px]">
-        <button onClick={() => save({ to: title.trim() || row.title, time: time.trim() || row.time, sub: sub.split('\n').map(x => x.trim()).filter(Boolean) })} className="tap px-3.5 py-1.5 rounded-lg bg-brand-navy text-white font-medium">บันทึก</button>
+        <button onClick={() => save()} disabled={bad} className="tap px-3.5 py-1.5 rounded-lg bg-brand-navy text-white font-medium disabled:opacity-40">บันทึก</button>
         <button onClick={onDone} className="tap px-3.5 py-1.5 rounded-lg border border-brand-mist bg-white">ยกเลิก</button>
-        {edited && !isAdd && <button onClick={() => save(null)} className="tap px-3.5 py-1.5 rounded-lg border border-brand-mist bg-white">คืนค่าเดิม</button>}
-        <button onClick={() => save({ to: '' })} className="tap px-3.5 py-1.5 rounded-lg text-rose-600 ml-auto">ลบแถวนี้</button>
+        {((edited && !isAdd) || cur) && <button onClick={reset} className="tap px-3.5 py-1.5 rounded-lg border border-brand-mist bg-white">คืนค่าเดิม</button>}
+        <button onClick={() => save(true)} className="tap px-3.5 py-1.5 rounded-lg text-rose-600 ml-auto">ลบแถวนี้</button>
       </div>
       {!isAdd && <div className="text-[12px] text-sub">ต้นฉบับ: {from}</div>}
       <ActOptions camp={camp} day={day} />
