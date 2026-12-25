@@ -735,15 +735,15 @@ export default function App() {
       const sd = stage.contentDocument!;
       sd.open(); sd.write(`<!doctype html><html><head><meta charset="utf-8">${PDF_STYLE}</head><body style="margin:0;background:#fff"></body></html>`); sd.close();
       try { const fs = (sd as any).fonts; await Promise.all([fs?.load?.('20px EQSarabun'), fs?.load?.('bold 20px EQSarabun')]); await fs?.ready; } catch { /* ใช้ฟอนต์สำรอง */ }
-      const renderCanvas = async (inner: string) => {
-        const w = sd.createElement('div'); w.className = 'eqpdf';
+      const renderCanvas = async (inner: string, width = 760) => {
+        const w = sd.createElement('div'); w.className = 'eqpdf'; if (width !== 760) w.style.width = width + 'px';
         w.innerHTML = inner; sd.body.appendChild(w);
         await new Promise(r => setTimeout(r, 60));
         // วัดความสูงจริงรวมส่วนที่ล้น (scrollHeight) + กว้างคงที่ ไม่ขึ้นกับขนาดจอ (มือถือ/คอม ได้ผลเท่ากัน)
         const hh = Math.ceil(w.scrollHeight);
-        const sc = Math.min(SCALE, Math.sqrt(MAX_PX / (760 * Math.max(hh, 1))));
+        const sc = Math.min(SCALE, Math.sqrt(MAX_PX / (width * Math.max(hh, 1))));
         try {
-          return await h2c(w, { scale: sc, backgroundColor: '#ffffff', useCORS: true, logging: false, width: 760, height: hh, windowWidth: 1200, windowHeight: Math.max(1200, hh + 50), scrollX: 0, scrollY: 0,
+          return await h2c(w, { scale: sc, backgroundColor: '#ffffff', useCORS: true, logging: false, width, height: hh, windowWidth: 1200, windowHeight: Math.max(1200, hh + 50), scrollX: 0, scrollY: 0,
             onclone: async (doc: Document) => {
               try { const f = (doc as any).fonts; await Promise.all([f.load('20px EQSarabun'), f.load('bold 20px EQSarabun')]); await f.ready; } catch { /* ignore */ }
             } });
@@ -769,9 +769,22 @@ export default function App() {
       const contentTop = topGap + lhH + 9;
       let y = contentTop; drawHead();
       const newPage = () => { pdf.addPage(); drawHead(); y = contentTop; };
+      // วัดความสูงบล็อก (มม. บนหน้า PDF) ที่ความกว้างจัดบรรทัด width px — วัดจาก DOM ตรง ไม่ต้องวาดภาพ
+      const measureMm = async (inner: string, width: number) => {
+        const w = sd.createElement('div'); w.className = 'eqpdf'; w.style.width = width + 'px'; w.innerHTML = inner; sd.body.appendChild(w);
+        try { return contentW * Math.ceil(w.scrollHeight) / width; } finally { sd.body.removeChild(w); }
+      };
+      const fitCover = async (blocks: string[], gaps: number, avail: number, _cw: number): Promise<number> => {
+        try { const f = (sd as any).fonts; await Promise.all([f.load('24px EQSarabun'), f.load('bold 24px EQSarabun')]); await f.ready; } catch { /* ignore */ }
+        for (const width of [760, 790, 820, 850, 880, 910, 940]) {
+          let tot = gaps; for (const b of blocks) tot += await measureMm(b, width);
+          if (tot <= avail - 1) return width;
+        }
+        return 760;
+      };
       // วางบล็อกทั้งก้อน ไม่ตัดกลางบรรทัด: ถ้าสั่งขึ้นหน้าใหม่ หรือพื้นที่ไม่พอ → ขึ้นหน้าใหม่ก่อน
-      const place = async (inner: string, opts: { newpage?: boolean; gap?: number; photo?: boolean } = {}) => {
-        const canvas = await renderCanvas(inner);
+      const place = async (inner: string, opts: { newpage?: boolean; gap?: number; photo?: boolean; width?: number } = {}) => {
+        const canvas = await renderCanvas(inner, opts.width);
         const h = contentW * (canvas.height / canvas.width);
         const atTop = y <= contentTop + 0.5;
         if ((opts.newpage || y + h > pageH - bottomM) && !atTop) newPage();
@@ -784,7 +797,7 @@ export default function App() {
 
       // ---- หน้าปก ----
       await step('หน้าปก', 10);
-      await place(`<h1>${esc(kk.titleTh)}</h1>${kk.titleEn ? `<div class="en">${esc(kk.titleEn)}</div>` : ''}`, { gap: 5 });
+      const coverBlocks: { html: string; gap: number }[] = [{ html: `<h1>${esc(kk.titleTh)}</h1>${kk.titleEn ? `<div class="en">${esc(kk.titleEn)}</div>` : ''}`, gap: 5 }];
       // แพตเทิร์นเอกสารจริง: วัตถุประสงค์ย่อหน้าแรกเยื้อง · ข้อมูลจำนวน/วิทยากร/ระยะเวลาแบบแท็บ · รายการบูรณาการเยื้องทั้งบล็อก "1.ข้อความ"
       const fl = (a: string[]) => a.map((x, i) => `<div class="fl">${i + 1}.${esc(x)}</div>`).join('');
       const blk = (a: string[]) => a.map((x, i) => `<div class="blk">${i + 1}.${esc(x)}</div>`).join('');
@@ -794,8 +807,12 @@ export default function App() {
         ? (sec.rows || []).map(([lab, v]) => `<div class="kv"><b>${esc(lab)}</b><span>${v.map(esc).join('<br>')}</span></div>`).join('')
         : (sec.h ? `<h2>${esc(sec.h)}</h2>` : '') + (sec.k === 'list' ? (sec.first ? fl : blk)(sec.items || []) : sec.k === 'para' ? (sec.items || []).map(x => `<div class="fl">${esc(x)}</div>`).join('') : (sec.items || []).map(bul).join(''));
       let coverBuf = '';
-      for (const sec of kk.cover as CoverSec[]) { if (sec.k === 'info') { coverBuf += secHtml(sec); continue; } if (coverBuf) await place(coverBuf); coverBuf = secHtml(sec); }
-      if (coverBuf) await place(coverBuf);
+      for (const sec of kk.cover as CoverSec[]) { if (sec.k === 'info') { coverBuf += secHtml(sec); continue; } if (coverBuf) coverBlocks.push({ html: coverBuf, gap: 3 }); coverBuf = secHtml(sec); }
+      if (coverBuf) coverBlocks.push({ html: coverBuf, gap: 3 });
+      // หน้าปกต้องอยู่หน้าเดียวเหมือน Word: วัดความสูงจริงก่อน — ล้นไม่มาก (≤ ~20%) = จัดบรรทัดกว้างขึ้นแล้วย่อทั้งปกเท่ากันให้พอดีหน้า 1
+      // (เดิมบล็อกที่ไม่พอดีถูกยกไปหน้า 2 ทั้งก้อน เหลือที่ว่างครึ่งหน้า) · ล้นมาก (ต้นฉบับยาว 2 หน้า เช่น ค่ายจีนที่มีหลักการและเหตุผล) = ไหลต่อหน้าถัดไปแบบเดิม
+      const coverWidth = await fitCover(coverBlocks.map(b => b.html), coverBlocks.reduce((a, b) => a + b.gap, 0), pageH - bottomM - contentTop, contentW);
+      for (const b of coverBlocks) await place(b.html, { gap: b.gap, width: coverWidth });
 
       await step('กำหนดการ', 35);
       // ---- หน้ากำหนดการ: ขึ้นหน้าใหม่ · แต่ละวันเป็นบล็อก (ไม่ตัดข้ามหน้า) · ปิดด้วยหมายเหตุ ----
