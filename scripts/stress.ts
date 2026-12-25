@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { Packer } from 'docx';
 import * as fs from 'fs';
-import { packDocx, buildDoc, blankCamp, defaultActs, defaultCourseActs, parseBrief, buildSchedule, compose, check, photoIdsFor, photoCaption, subjectPool, actInSchedule, joinedCodes, TITLE_TH, TITLE_EN, dayEndOf, parseHM, moveRow, retimeRow, shiftDay, CAT_ACTS, catActsOf, pickTargets, pickTitle, Camp, DocKind, COURSES, TEMPLATES, Img } from '../src/eqcamp-core';
+import { packDocx, buildDoc, blankCamp, defaultActs, defaultCourseActs, parseBrief, buildSchedule, compose, check, photoIdsFor, photoCaption, subjectPool, actInSchedule, joinedCodes, TITLE_TH, TITLE_EN, dayEndOf, parseHM, moveRow, retimeRow, shiftDay, CAT_ACTS, catActsOf, pickTargets, pickTitle, Camp, DocKind, COURSES, TEMPLATES, VENUE_PHOTOS, photoSetsFor, Img } from '../src/eqcamp-core';
 // คำผิดที่รู้จัก — รายการกลาง data/typo-fixes.json
 const TYPO_JSON = JSON.parse(fs.readFileSync('data/typo-fixes.json', 'utf8'));
 const TYPO_BAD: string[] = TYPO_JSON.fixes.map((f: string[]) => f[0]).filter((w: string) => w.trim().length > 1);
@@ -39,6 +39,16 @@ configs.push({ name:'weird_time', camp: mk({ subject:'ai', school:'ร.ร.', st
 configs.push({ name:'special_chars', camp: mk({ subject:'steam', school:'ร.ร. <A&B> "คำ" \u0000x', level:'ม.1&2', students:50, teachers:3, durationMode:'half', days:1, nights:0, venue:'โรงแรม <tag> & "ชื่อ"', venueVisit:'a<b>&c', normalPrice:2000, specialPrice:1500, costPerPerson:900 }) });
 configs.push({ name:'long_overnight_7d', camp: mk({ subject:'english', school:'ร.ร.ยาว', students:80, teachers:6, durationMode:'overnight', days:7, nights:6, venue:'ว', venueVisit:'x', normalPrice:9000, specialPrice:7000, costPerPerson:4000, startTime:'05.00', travelHours:8 }) });
 const withPhotos = (c: Camp): Camp => { c.actImgs = photoIdsFor(c).map((id, i): Img => ({ data: new Uint8Array(fs.readFileSync('web/photos/' + id + '.jpg')), caption: photoCaption(c, i), src: id })); return c; };
+// ภาพทุกชุดที่ระบบเลือกได้: ต้องมีไฟล์จริงใน web/photos และห้ามเป็นภาพ "ห้ามใช้" (data/banned-photos.json — ลายน้ำ/ลิขสิทธิ์คนอื่น)
+{
+  const banned = Object.keys(JSON.parse(fs.readFileSync('data/banned-photos.json', 'utf8')).ids);
+  const ids = new Set<string>([...TEMPLATES.flatMap(t => t.photos), ...VENUE_PHOTOS.flatMap(v => v.photos), ...COURSES.flatMap(c => photoSetsFor(c.code).flatMap(s => s.ids))]);
+  const hit = [...ids].filter(id => banned.includes(id));
+  const missing = [...ids].filter(id => !fs.existsSync('web/photos/' + id + '.jpg') || !fs.existsSync('web/photos/t_' + id + '.jpg'));
+  const served = banned.filter(id => fs.existsSync('web/photos/' + id + '.jpg') || fs.existsSync('web/photos/t_' + id + '.jpg'));
+  if (hit.length || missing.length || served.length) { console.log('FAIL photos: banned in sets', hit, '· missing files', missing.slice(0, 10), '· banned files still served', served); process.exit(1); }
+  console.log(`photos ok: ${ids.size} ids, none banned, all files present`);
+}
 configs.push({ name:'photos_CUR014', camp: withPhotos(mk({courseCode:'PL ENG 0104', school:'ร.ร.ภาพ', students:110, teachers:8, durationMode:'overnight', days:2, nights:1, venue:'ว', venueVisit:'x', normalPrice:4000, specialPrice:3000, costPerPerson:1800})) });
 // 4. แม่แบบจริงทุกชุด (45) — บังคับเลือกด้วย templateId · ทั้งแบบมี/ไม่มีชื่อโรงเรียน-ที่พัก (ทดสอบตัวแปร ⟦…⟧)
 for (const t of TEMPLATES) {
