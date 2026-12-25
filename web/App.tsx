@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import {
   Camp, AddonSel, DocKind, Img, Subject, Activity, Kind, DurationMode, SUBJECTS, LIB, VENUES, DOC_TYPES, PRESETS,
-  packDocx, FONT_FACE_CSS, blankCamp, fromPreset, parseBrief, parseDuration, migrateCamp, normalizeDuration, applyExtraction, buildSchedule, compose, check, isReady, subjectPool, buildDoc, fileName, money, staffText, defaultActs, defaultCourseActs, COURSES, LETTERHEADS, regionOf, Region, coursePhotoIds, hasCoursePhotos, courseDataset, courseById, docCodeFor, photoIdsFor, photoSetsFor, photoCaption, venuePhotoSetFor, venueCaption, venuePhotoCat, VENUE_PHOTO_LABEL, VenueEntry, CAT_ACTS, venueDirectory, durKeyLabel, durKeyOf, CoverSec, templatesOf, realCaption, readBrief, briefFields, cleanBrief, BriefField, BRAND, STEAM_GALLERY, letterheadFor, isSteamProgram, courseShortTh,
+  packDocx, FONT_FACE_CSS, studentGroupIn, blankCamp, fromPreset, parseBrief, parseDuration, migrateCamp, normalizeDuration, applyExtraction, buildSchedule, compose, check, isReady, subjectPool, buildDoc, fileName, money, staffText, defaultActs, defaultCourseActs, COURSES, LETTERHEADS, regionOf, Region, coursePhotoIds, hasCoursePhotos, courseDataset, courseById, docCodeFor, photoIdsFor, photoSetsFor, photoCaption, venuePhotoSetFor, venueCaption, venuePhotoCat, VENUE_PHOTO_LABEL, VenueEntry, CAT_ACTS, venueDirectory, durKeyLabel, durKeyOf, CoverSec, templatesOf, realCaption, readBrief, briefFields, cleanBrief, BriefField, BRAND, STEAM_GALLERY, letterheadFor, isSteamProgram, courseShortTh,
   showTeachers, notionActsInPlan, actStandard, notionActFor, courseLabel, dayCourseOf, scheduleActs, actInSchedule, PARTY_THEMES, isPartyRow, ADDON_COURSES, addonActivities, addonRowTitle, withAddonPrice, addonPriceNote, dayEndOf, parseHM, extendOptions
 , moveRow, resetOrder, retimeRow, shiftDay, resetTimes
 } from '../src/eqcamp-core';
@@ -70,6 +70,8 @@ const rehydrate = (snap: any): { camp: Camp; venues: VenueRec[]; brief?: string 
   // migrate ข้อมูลรุ่นเก่า (เติม durationMode) แล้วคืนภาพกลับเป็น Uint8Array
   const camp: Camp = { ...migrateCamp(snap.camp || {}), actImgs: imgsIn(snap.camp?.actImgs), venueImgs: imgsIn(snap.camp?.venueImgs),
     extraActivities: (Array.isArray(snap.camp?.extraActivities) ? snap.camp.extraActivities.filter((a: any) => a && typeof a === 'object' && typeof a.title === 'string') : []) as Activity[] };
+  // งานรุ่นก่อนไม่มีช่องกลุ่มนักเรียน (เอกสารเคยพิมพ์ "ห้องเรียนพิเศษ" ทุกฉบับ) → อ่านจากบรีฟที่เก็บไว้กับงาน
+  if (camp.studentGroup === undefined && typeof snap.brief === 'string') { const g = studentGroupIn(snap.brief); if (g) camp.studentGroup = g; }
   // ไฟล์งาน/งานทีมที่ค่าผิดชนิด (แก้มือ/รุ่นเก่า) → เปิดได้ ไม่ค้าง
   return { camp, venues: (Array.isArray(snap.customVenues) ? snap.customVenues.filter((v: any) => v && typeof v === 'object' && typeof v.name === 'string') : []) as VenueRec[], brief: typeof snap.brief === 'string' ? snap.brief : '' };
 };
@@ -1305,6 +1307,7 @@ export default function App() {
                   </Field>
                   <div className="text-[13px] text-sub -mt-1">หลักสูตร: <b>{k.titleTh}</b> {k.titleEn}</div>
                   <Field label="ชื่อโรงเรียน"><input value={camp.school} onChange={e => set({ school: e.target.value })} className={inp} /></Field>
+                  <Field label="กลุ่มนักเรียน (ถ้ามี)"><input value={camp.studentGroup || ''} placeholder="เช่น ห้องเรียนพิเศษ SMTE — เว้นว่างถ้าบรีฟไม่ได้ระบุ" onChange={e => set({ studentGroup: e.target.value })} className={inp} /></Field>
                   <div className="grid grid-cols-3 gap-2.5">
                     <Field label="ระดับชั้น"><input value={camp.level} onChange={e => set({ level: e.target.value })} className={inp} /></Field>
                     <Field label="นักเรียน (คน)"><input type="number" value={camp.students} onChange={e => set({ students: +e.target.value || 0 })} className={inp} /></Field>
