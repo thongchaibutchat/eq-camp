@@ -44,7 +44,7 @@ export type DurationMode = 'half' | 'day' | 'overnight';
 // src = id ภาพจากไฟล์ต้นฉบับของค่าย (web/photos/<id>.jpg) ที่ระบบดึงให้ · ไม่มี src = ภาพที่ทีมอัปโหลดเอง
 export interface Img { data?: Uint8Array; caption: string; src?: string }
 // slot = ดัชนีช่อง "กิจกรรมหลัก" (core) ทั่วทั้งกำหนดการ (0..N-1) ใช้ผูกกับ coreSlotIds เพื่อเลือกกิจกรรมรายช่วง
-export interface Row { time: string; title: string; sub?: string[]; slot?: number; addon?: string; orig?: string; party?: boolean; added?: number; ext?: boolean; moved?: boolean; key?: string; picked?: number }
+export interface Row { time: string; title: string; sub?: string[]; slot?: number; addon?: string; orig?: string; party?: boolean; added?: number; ext?: boolean; moved?: boolean; key?: string; picked?: number; retimed?: boolean }
 export interface Day { day: number; items: Row[] }
 export interface Camp {
   docCode: string; subject: Subject; courseCode?: string; school: string; level: string;
@@ -64,6 +64,8 @@ export interface Camp {
   dayExtends?: DayExtend[];
   /** ช่วงเวลาที่เพิ่มเอง */
   rowAdds?: RowAdd[];
+  /** ปรับเวลาเริ่ม/จบของแถวเอง (เลื่อนแถวถัดไปตามได้) */
+  retimes?: RowRetime[];
   /** ลำดับแถวที่ทีมลากย้ายเอง ต่อวัน (คีย์จาก rowKey) — ว่าง = ลำดับเดิม · ย้ายแล้วเวลาเรียงใหม่ตามความยาวเดิมของแต่ละช่วง */
   dayOrders?: { day: number; keys: string[] }[];
   /** กิจกรรมที่ติ๊กจากคลังแยกหมวด (CAT_ACTS) หรือพิมพ์เอง → ดึงลงกำหนดการตามลำดับ · at = '' อัตโนมัติ / 'วัน|คีย์แถว' = แทนช่วงนั้น */
@@ -91,6 +93,9 @@ export interface Camp {
 export interface RowEdit { day: number; from: string; to?: string; time?: string; sub?: string[] }
 /** ช่วงเวลาที่ทีมเพิ่มเอง (แทรกตามเวลาเริ่ม) */
 export interface RowAdd { day: number; time: string; title: string; sub?: string[] }
+/** ปรับช่วงเวลาแถวเอง: ds/de = นาทีที่เลื่อนเวลาเริ่ม/จบ จากเวลาที่แถวนั้นจะมี (หลังแถวก่อนหน้าเลื่อนแล้ว)
+ *  ripple = เลื่อนทุกแถวถัดไปของวันนั้นตามเวลาจบที่เปลี่ยน (ค่าเริ่ม true) · key = rowKey ของแถว */
+export interface RowRetime { day: number; key: string; ds?: number; de?: number; ripple?: boolean }
 /** ขยายเวลาเลิกของวัน เช่น วันสุดท้าย 2 วัน 1 คืน เดิมกลับ 11.00 → จบ 16.00 (ids = กิจกรรมที่เลือกเอง ตามลำดับ) */
 export interface DayExtend { day: number; end: string; ids?: string[] }
 export interface AddonSel { code: string; ids?: string[]; minutes?: number; price?: number }
@@ -410,6 +415,8 @@ function sanitizeTypes(out: Camp, raw: any) {
   list('rowAdds', x => day(x.day) && str(x.time) && str(x.title) && x.title.trim() !== '', x => ({ ...x, ...(x.sub !== undefined ? { sub: strs(x.sub) || [] } : {}) }));
   list('dayExtends', x => day(x.day) && str(x.end), x => ({ ...x, ...(x.ids !== undefined ? { ids: strs(x.ids) || [] } : {}) }));
   list('dayOrders', x => day(x.day) && Array.isArray(x.keys), x => ({ day: x.day, keys: strs(x.keys) || [] }));
+  const mins = (v: any) => Number.isFinite(v) && Math.abs(v) <= 1440 ? Math.round(v) : undefined;
+  list('retimes', x => day(x.day) && str(x.key) && (mins(x.ds) !== undefined || mins(x.de) !== undefined), x => ({ day: x.day, key: x.key, ...(mins(x.ds) ? { ds: mins(x.ds) } : {}), ...(mins(x.de) ? { de: mins(x.de) } : {}), ...(x.ripple === false ? { ripple: false } : {}) }));
   list('addons', x => str(x.code), x => ({ code: x.code, ...(x.ids !== undefined ? { ids: strs(x.ids) || [] } : {}), ...(Number.isFinite(x.minutes) && x.minutes > 0 ? { minutes: x.minutes } : {}), ...(Number.isFinite(x.price) && x.price >= 0 ? { price: x.price } : {}) }));
   if ('quoteCustomer' in o && (!o.quoteCustomer || typeof o.quoteCustomer !== 'object' || Array.isArray(o.quoteCustomer))) delete o.quoteCustomer;
   if ('partyTheme' in o && !str(o.partyTheme)) delete o.partyTheme;
@@ -651,7 +658,7 @@ export const staffText = (n: number): string => {
   return '10 – 16';
 };
 
-export interface Plan { days: Day[]; meals: { b: number; l: number; d: number; s: number }; coreSlots: number; hasTrip: boolean; usedActivityIds: string[]; tpl?: TplInfo; addons?: AddonPlan[]; addonWarn?: string[]; mix?: DayMix[]; editMissed?: number; extWarn?: string[]; picks?: PickPlace[]; pickWarn?: string[] }
+export interface Plan { days: Day[]; meals: { b: number; l: number; d: number; s: number }; coreSlots: number; hasTrip: boolean; usedActivityIds: string[]; tpl?: TplInfo; addons?: AddonPlan[]; addonWarn?: string[]; mix?: DayMix[]; editMissed?: number; extWarn?: string[]; timeWarn?: string[]; picks?: PickPlace[]; pickWarn?: string[] }
 export interface DayMix { day: number; code: string; label: string; source: string }
 /** ผลการดึงกิจกรรมที่เลือก: exists = มีในกำหนดการอยู่แล้ว · replace = แทนช่วงที่เลือก · filler = แทนช่วง "(ต่อยอด)" · auto = แทนช่องที่ระบบเติมเอง · split = แบ่งช่วงยาว · insert = แทรกแล้วเลื่อนเวลา · missing = หาช่วงที่เลือกไม่เจอ */
 export interface PickPlace { idx: number; name: string; title: string; how: 'exists' | 'replace' | 'filler' | 'auto' | 'split' | 'insert' | 'missing'; day?: number; time?: string; target?: string }
@@ -1077,9 +1084,10 @@ function applyEdits(c: Camp, plan: Plan): Plan {
   // ลำดับที่ลากย้ายเอง (หลังแก้ชื่อ/เพิ่มช่วง) → เรียงใหม่ + เวลาไหลตาม
   for (const d of days) { const base = d.items; d.items = base.map((r, i) => ({ ...r, key: rowKey(base, i) })); }   // คีย์ตามลำดับก่อนลาก (คงที่)
   const reordered = applyOrders(c, days);
-  const touched = edits.length || (c.rowAdds || []).length || reordered;
+  const rt = applyRetimes(c, days); missed += rt.missed;
+  const touched = edits.length || (c.rowAdds || []).length || reordered || rt.any;
   const meals = touched ? renumberMeals(days.map(d => (d.items = d.items.map(r => ({ ...r })), d))) : plan.meals;
-  return { ...plan, days, meals, editMissed: missed };
+  return { ...plan, days, meals, editMissed: missed, ...(rt.warn.length ? { timeWarn: rt.warn } : {}) };
 }
 /* ===================== ลากย้ายช่วงในกำหนดการ =====================
  * คีย์แถว = ชื่อเดิม (หรือ +ลำดับของช่วงที่เพิ่มเอง) + #n เมื่อชื่อซ้ำในวันเดียวกัน → แก้ชื่อแถวแล้วคีย์ไม่เปลี่ยน
@@ -1130,6 +1138,71 @@ export function moveRow(c: Camp, plan: Plan, day: number, from: number, to: numb
   const keys = d.items.map((r, i) => r.key || rowKey(d.items, i)); const [k] = keys.splice(from, 1); keys.splice(to, 0, k);
   return [...(c.dayOrders || []).filter(o => o.day !== day), { day, keys }];
 }
+/* ===================== ปรับช่วงเวลาเอง =====================
+ * เก็บเป็น "นาทีที่เลื่อน" ไม่ใช่เวลาตายตัว → แก้แถวบน ๆ ภายหลัง แถวล่างที่เคยปรับไว้ยังไหลตามถูกต้อง
+ * ไล่จากบนลงล่าง: carry (ผลรวมที่แถวก่อนหน้าดันลงมา) → เลื่อนแถวนี้ทั้งช่วง → บวก ds/de ของแถวนี้ → ripple: carry += การเปลี่ยนของเวลาจบ
+ * ตรวจ: เวลาจบก่อนเวลาเริ่ม · เกินเที่ยงคืน · ซ้อนกับแถวถัดไป (เฉพาะคู่ที่มีแถวที่ถูกปรับ — ต้นฉบับที่ซ้อนเองไม่เตือน) */
+const setRange = (t: string, s: number, e?: number): string => {
+  const ms = [...t.matchAll(/(\d{1,2})[.:](\d{2})/g)]; if (!ms.length) return t;
+  let k = 0; const last = ms.length - 1;
+  return t.replace(/(\d{1,2})[.:](\d{2})/g, m => { const i = k++; if (i === 0) return fmt(s); if (i === last && e !== undefined) return fmt(e); return m; });
+};
+function applyRetimes(c: Camp, days: Day[]): { any: boolean; missed: number; warn: string[] } {
+  const all = (c.retimes || []).filter(x => x && x.day && x.key);
+  let missed = 0; const warn: string[] = [];
+  if (!all.length) return { any: false, missed, warn };
+  for (const d of days) {
+    const mine = all.filter(x => x.day === d.day); if (!mine.length) continue;
+    const by = new Map(mine.map(x => [x.key, x])); const found = new Set<string>();
+    let carry = 0; const changed = new Set<number>(); const before = d.items.map(r => tmins(r.time || ''));
+    d.items = d.items.map((r, i) => {
+      const t = tmins(r.time || ''); const own = r.key ? by.get(r.key) : undefined;
+      if (own) found.add(own.key);
+      if (!t.length) return r;
+      const s0 = t[0], e0 = t.length > 1 ? t[t.length - 1] : undefined;
+      const ds = own?.ds || 0, de = own ? (own.de ?? 0) : 0;
+      const s = s0 + carry + ds, e = e0 !== undefined ? e0 + carry + de : undefined;
+      if (!carry && !ds && !de) return r;
+      if (e !== undefined && e <= s) warn.push(`วันที่ ${d.day}: "${r.title.slice(0, 40)}" เวลาจบไม่หลังเวลาเริ่ม — ตรวจเวลาในขั้น "กำหนดการ"`);
+      if ((e ?? s) >= 24 * 60) warn.push(`วันที่ ${d.day}: "${r.title.slice(0, 40)}" เลื่อนจนเกินเที่ยงคืน`);
+      if (own && own.ripple !== false) carry += e0 !== undefined ? de : ds;
+      changed.add(i);
+      return { ...r, time: setRange(r.time, s, e), ...(own ? { retimed: true } : {}) };
+    });
+    for (const x of mine) if (!found.has(x.key)) missed++;
+    // ซ้อนกัน: แถวถัดไปเริ่มก่อนแถวนี้จบ — เตือนเฉพาะที่เกิดใหม่จากการปรับ (ต้นฉบับที่ซ้อนอยู่แล้วไม่เตือน)
+    const over = (a: number[], b: number[]) => a.length > 1 && b.length > 0 && b[0] < a[a.length - 1];
+    for (let i = 0; i < d.items.length - 1; i++) {
+      if (!changed.has(i) && !changed.has(i + 1)) continue;
+      const a = tmins(d.items[i].time || ''), b = tmins(d.items[i + 1].time || '');
+      if (over(a, b) && !over(before[i], before[i + 1])) warn.push(`วันที่ ${d.day}: "${d.items[i + 1].title.slice(0, 40)}" (${fmt(b[0])}) เริ่มก่อน "${d.items[i].title.slice(0, 40)}" จบ (${fmt(a[a.length - 1])})`);
+    }
+  }
+  return { any: true, missed, warn };
+}
+/** ปรับเวลาของแถว (ตำแหน่ง i ในวันนั้นตามที่แสดง) เป็นเวลาเริ่ม/จบใหม่ (นาที) → คืน retimes ชุดใหม่ · ส่ง null = คืนเวลาเดิมของแถวนี้ */
+export function retimeRow(c: Camp, plan: Plan, day: number, i: number, to: { s: number; e?: number; ripple?: boolean } | null): Camp['retimes'] {
+  const d = plan.days.find(x => x.day === day); const r = d?.items[i]; if (!d || !r) return c.retimes;
+  const key = r.key || rowKey(d.items, i);
+  const rest = (c.retimes || []).filter(x => !(x.day === day && x.key === key));
+  if (!to) return rest.length ? rest : undefined;
+  const old = (c.retimes || []).find(x => x.day === day && x.key === key);
+  const t = tmins(r.time || ''); if (!t.length) return c.retimes;
+  // เวลาที่แสดง = ฐาน + ที่แถวบนดันลงมา + ds/de เดิมของแถวนี้ → ds/de ใหม่ = เวลาที่พิมพ์ − (ที่แสดง − ds/de เดิม)
+  const ds = to.s - (t[0] - (old?.ds || 0));
+  const de = t.length > 1 && to.e !== undefined ? to.e - (t[t.length - 1] - (old?.de || 0)) : ds;
+  if (!ds && !de) return rest.length ? rest : undefined;
+  return [...rest, { day, key, ...(ds ? { ds } : {}), ...(de ? { de } : {}), ...(to.ripple === false ? { ripple: false } : {}) }];
+}
+/** เลื่อนทั้งวัน ±นาที (ปรับแถวแรกที่มีเวลา + เลื่อนแถวถัดไปตาม) */
+export function shiftDay(c: Camp, plan: Plan, day: number, by: number): Camp['retimes'] {
+  const d = plan.days.find(x => x.day === day); if (!d) return c.retimes;
+  const i = d.items.findIndex(r => tmins(r.time || '').length > 0); if (i < 0) return c.retimes;
+  const t = tmins(d.items[i].time);
+  return retimeRow(c, plan, day, i, { s: t[0] + by, e: t.length > 1 ? t[t.length - 1] + by : undefined, ripple: true });
+}
+/** คืนเวลาเดิมทั้งวัน */
+export const resetTimes = (c: Camp, day: number): Camp['retimes'] => { const r = (c.retimes || []).filter(x => x.day !== day); return r.length ? r : undefined; };
 /** คืนลำดับเดิมของวันนั้น */
 export const resetOrder = (c: Camp, day: number): Camp['dayOrders'] => { const r = (c.dayOrders || []).filter(o => o.day !== day); return r.length ? r : undefined; };
 function basePlan(c: Camp): Plan {
@@ -1872,6 +1945,7 @@ export function check(c: Camp, plan: Plan): { ok: boolean; msg: string; soft?: b
     ...((plan.addonWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
     ...((plan.pickWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
     ...((plan.extWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
+    ...((plan.timeWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
     ...(plan.editMissed ? [{ ok: false, soft: true, msg: `แก้ไขกำหนดการ ${plan.editMissed} แถว หาแถวเดิมไม่พบแล้ว (กำหนดการเปลี่ยน) — ตรวจในขั้น "กำหนดการ"` }] : []),
     ...((c.actsOverride || []).map(x => String(x ?? '').trim()).filter(Boolean).map((x, i) => actInSchedule(x, plan) ? null : { ok: false, soft: true, msg: `กิจกรรมเชิงบูรณาการข้อ ${i + 1} "${x.slice(0, 40)}" ไม่พบในกำหนดการ` }).filter(Boolean) as { ok: boolean; msg: string; soft?: boolean }[]),
     ...(plan.mix ? [{ ok: true, soft: true, msg: `ธีมรายวัน: ${plan.mix.map(m => `วันที่ ${m.day} ${m.label}`).join(' · ')}` },

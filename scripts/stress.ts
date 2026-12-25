@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { Packer } from 'docx';
 import * as fs from 'fs';
-import { packDocx, buildDoc, blankCamp, defaultActs, defaultCourseActs, parseBrief, buildSchedule, compose, check, photoIdsFor, photoCaption, subjectPool, actInSchedule, joinedCodes, TITLE_TH, TITLE_EN, dayEndOf, parseHM, moveRow, CAT_ACTS, catActsOf, pickTargets, pickTitle, Camp, DocKind, COURSES, TEMPLATES, VENUE_PHOTOS, photoSetsFor, Img } from '../src/eqcamp-core';
+import { packDocx, buildDoc, blankCamp, defaultActs, defaultCourseActs, parseBrief, buildSchedule, compose, check, photoIdsFor, photoCaption, subjectPool, actInSchedule, joinedCodes, TITLE_TH, TITLE_EN, dayEndOf, parseHM, moveRow, retimeRow, shiftDay, CAT_ACTS, catActsOf, pickTargets, pickTitle, Camp, DocKind, COURSES, TEMPLATES, VENUE_PHOTOS, photoSetsFor, Img } from '../src/eqcamp-core';
 // คำผิดที่รู้จัก — รายการกลาง data/typo-fixes.json
 const TYPO_JSON = JSON.parse(fs.readFileSync('data/typo-fixes.json', 'utf8'));
 const TYPO_BAD: string[] = TYPO_JSON.fixes.map((f: string[]) => f[0]).filter((w: string) => w.trim().length > 1);
@@ -113,6 +113,24 @@ TEMPLATES.forEach(t => {
   configs.push({ name:`MOVE_${t.id.replace(/\s+/g, '_')}`, camp: { ...base, dayOrders, ...(end ? { dayExtends: [{ day: days, end }] } : {}) } as any, base, short: end ? { day: days, end, was: e } : undefined } as any);
 });
 
+// 11. ปรับช่วงเวลาเอง (22 ธ.ค. 2569): ทุกแม่แบบ + engine — วันที่ 1 แถวกลางยาวขึ้น 30 นาที (เลื่อนตาม) · วันสุดท้ายเลื่อนทั้งวัน −15
+//     · แถวที่สองของวันที่ 1 เลื่อน +10 แบบไม่ดันแถวถัดไป · คีย์ที่ไม่มีแล้ว = นับเป็นหาไม่พบ (ไม่เดา)
+[...TEMPLATES.map(t => t.id), 'engine'].forEach(tid => {
+  const t = TEMPLATES.find(x => x.id === tid) || TEMPLATES[0];
+  const dm = tid === 'engine' ? 'overnight' : t.dur.startsWith('o') ? 'overnight' : t.dur === 'half' ? 'half' : 'day';
+  const days = tid === 'engine' ? 3 : dm === 'overnight' ? +t.dur.charAt(1) : dm === 'day' ? (+t.dur.slice(3) || 1) : 1, nights = tid === 'engine' ? 2 : dm === 'overnight' ? +t.dur.slice(2) : 0;
+  const base = mk({ courseCode: t.code, templateId: tid, school:'โรงเรียนทดสอบเวลา', students:60, teachers:4, durationMode:dm as any, days, nights, dates:'x', province:'', venue:'ว', normalPrice:4000, specialPrice:3000, costPerPerson:1800 } as any);
+  const p0 = buildSchedule(base); const it = p0.days[0].items;
+  const tms = (s: string) => [...s.matchAll(/(\d{1,2})[.:](\d{2})/g)].map(m => +m[1] * 60 + +m[2]);
+  const mid = it.findIndex((r, i) => i >= Math.floor(it.length / 3) && tms(r.time).length > 1);
+  if (mid < 0) return;
+  let c: any = { ...base }; const t1 = tms(it[mid].time);
+  c.retimes = retimeRow(c, p0, 1, mid, { s: t1[0], e: t1[t1.length - 1] + 30, ripple: true });
+  let p1 = buildSchedule(c); c.retimes = shiftDay(c, p1, days, -15); p1 = buildSchedule(c);
+  c.retimes = [...(c.retimes || []), { day: 1, key: 'แถวที่ไม่มีอยู่จริง', ds: 5 }];
+  configs.push({ name: `TIME_${tid.replace(/\s+/g, '_')}`, camp: c, retime: { mid, base: p0, days } } as any);
+});
+
 // 10. เลือกกิจกรรมจากคลังแยกหมวด (25 พ.ย. 2569): ทุกแม่แบบ + engine — ติ๊ก 3 จากหลักสูตรเดียวกัน + 1 จากหลักสูตรอื่น + พิมพ์เอง 1 + แทนช่วงที่ 2 + ตำแหน่งที่หาไม่เจอ
 TEMPLATES.forEach((t, k) => {
   const dm = t.dur.startsWith('o') ? 'overnight' : t.dur === 'half' ? 'half' : 'day';
@@ -179,6 +197,20 @@ let fail = 0, ok = 0;
           for (const d of plan.days) { if (mono(b0.days[d.day - 1]?.items || [])) continue;   // ต้นฉบับเวลาย้อนเอง = ไม่ใช่ผลของการลาก/ย่อ
             const bad = mono(d.items); if (bad) throw new Error(`move/short day ${d.day}: time goes back at ${bad.time} ${bad.title}`); }
           if (sh) { const got = dayEndOf(plan.days[sh.day - 1]); if (got !== sh.end && !(plan.extWarn || []).some(w => /เร็วเกินไป/.test(w))) throw new Error(`short day ${sh.day}: ${sh.was} → want ${sh.end} got ${got}`); }
+        }
+        // ปรับเวลา: แถวที่ปรับยาวขึ้น 30 · ทุกแถวถัดไปของวันที่ 1 เลื่อน +30 (ถ้าวันเดียว: +30 −15) · วันสุดท้ายเลิกเร็วขึ้น 15 · คีย์หาย = editMissed
+        if ((cfg as any).retime) {
+          const { mid, base, days } = (cfg as any).retime; const tms = (s: string) => [...s.matchAll(/(\d{1,2})[.:](\d{2})/g)].map(m => +m[1] * 60 + +m[2]);
+          const a0 = base.days[0].items, a1 = plan.days[0].items;
+          if (a0.length !== a1.length) throw new Error(`retime: day 1 rows ${a0.length} → ${a1.length}`);
+          const extra = days === 1 ? -15 : 0;
+          const m0 = tms(a0[mid].time), m1 = tms(a1[mid].time);
+          if (m1[m1.length - 1] - m1[0] !== m0[m0.length - 1] - m0[0] + 30) throw new Error(`retime: row ${a1[mid].time} not +30 long (was ${a0[mid].time})`);
+          if (!a1[mid].retimed) throw new Error('retime: no retimed flag');
+          for (let i = mid + 1; i < a0.length; i++) { const x = tms(a0[i].time), y = tms(a1[i].time); if (x.length && y.length && y[0] - x[0] !== 30 + extra) throw new Error(`retime: day1 row ${i} ${a0[i].time} → ${a1[i].time} (want ${30 + extra})`); }
+          if (days > 1) { const e0 = tms(dayEndOf(base.days[days - 1]) || ''), e1 = tms(dayEndOf(plan.days[days - 1]) || ''); if (e0.length && e1.length && e1[0] - e0[0] !== -15) throw new Error(`retime: last day end ${dayEndOf(base.days[days - 1])} → ${dayEndOf(plan.days[days - 1])}`); }
+          if (!plan.editMissed) throw new Error('retime: missing key not reported');
+          if (/NaN|undefined/.test(JSON.stringify(plan.days))) throw new Error('retime: NaN in times');
         }
         // เลือกจากคลัง: ทุกรายการต้องมีผล · ที่ไม่ใช่ missing/exists ต้องมีแถวในกำหนดการ (ชื่อตรง) · ตำแหน่งที่หาไม่เจอ = แจ้ง ไม่เดา · เวลาเริ่มไม่ย้อนเพราะแถวที่แทรก
         if ((cfg as any).picks) {
