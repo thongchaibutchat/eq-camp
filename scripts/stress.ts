@@ -152,6 +152,8 @@ let fail = 0, ok = 0;
         const plan = buildSchedule(cfg.camp);
         // ตรวจ: ห้ามมีตัวแปรแม่แบบค้าง/ชื่องานเดิมค้าง ในข้อความทุกส่วน
         const k = compose(cfg.camp, plan);
+        // งบประมาณต้องมีรายการเสมอ (เคยว่างทั้งหัวข้อ: แม่แบบ STM o21 แกะงบไม่ได้ — 25 ธ.ค. 2569)
+        if (!(cfg.camp as any).budgetItems?.length && (!k.budget || k.budget.length < 2)) throw new Error(`budget empty (${k.budget?.length || 0} lines)`);
         const txt = JSON.stringify([plan.days, k.cover, k.budget, k.titleTh, k.titleEn]);
         const leaked = [/\{[SVPY]\}/, /[⟦⟧]/, /Kiangtalay|Aurora Resort|Flora May|Khanom Sunrise|Phumork|Chiangkhan River|BCP Hotel Rayong|Bella Villa|Kasalong|จันทรา รีสอร์ท|ธรรมวิทยามูลนิธิ|วัดราชบพิธ|สิงห์บุรี|เลยพิทยาคม|สายธรรมจันทร์|สิงห์สมุทร|ดอนเมืองทหารอากาศ|กาญจนาภิเษก|หนองแค|ชะอวด/]
           .filter(re => re.test(txt) && !(cfg.camp.venue && re.test(cfg.camp.venue)));

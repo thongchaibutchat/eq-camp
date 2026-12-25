@@ -18,6 +18,7 @@ import type { CourseTemplate, TplSec } from './course-templates-data';
 export { TEMPLATES, PHOTO_META, VENUE_PHOTOS } from './course-templates-data';
 export type { CourseTemplate } from './course-templates-data';
 import { STEAM_GALLERY } from './steam-gallery-data';
+import { PHOTO_FLAGS } from './photo-flags-data';
 import { FRESH_PHOTOS } from './fresh-photos-data';
 import { CAT_ACTS, CAT_COURSES, CatAct, CatGroup } from './activity-catalog-data';
 import { VENUE_CAT, VenueCat, VenuePhotoCat } from './venue-catalog-data';
@@ -850,18 +851,21 @@ export const photoSetsFor = (code?: string): PhotoSet[] => {
   if (!code) return [];
   const out: PhotoSet[] = [];
   const f = FRESH_PHOTOS[code];
+  const okAuto = (id: string) => !PHOTO_FLAGS[id] || PHOTO_FLAGS[id].kind === 'site';
   if (f && f.ids.length) out.push({ id: 'fresh:' + code, label: 'ภาพกิจกรรมล่าสุด', source: f.source, ids: f.ids, fresh: true });
   const seen = new Set<string>();
   for (const t of templatesOf(code)) {
-    const key = t.photos.join(','); if (!t.photos.length || seen.has(key)) continue; seen.add(key);
-    out.push({ id: 'tpl:' + t.id, label: `ภาพจากโปรแกรม ${durKeyLabel(t.dur)}${t.variant ? ' · ' + t.variant : ''}`, source: t.source || t.id, ids: t.photos });
+    const ids = t.photos.filter(okAuto);
+    const key = ids.join(','); if (!ids.length || seen.has(key)) continue; seen.add(key);
+    out.push({ id: 'tpl:' + t.id, label: `ภาพจากโปรแกรม ${durKeyLabel(t.dur)}${t.variant ? ' · ' + t.variant : ''}`, source: t.source || t.id, ids });
   }
   return out;
 };
 // ชุดเริ่มต้นของหลักสูตร: ชุดใหม่ล่าสุด (ถ้ามี ≥6 รูป) ไม่งั้นภาพจากไฟล์ค่ายตามระยะเวลา (ชุดใหม่ที่มีไม่ถึง 6 → ขึ้นก่อน แล้วเติมจากไฟล์ค่าย)
 const defaultPhotoIds = (c: Camp): string[] => {
   const f = c.courseCode ? FRESH_PHOTOS[c.courseCode] : undefined;
-  const p = templateFor(c); const tpl = p ? p.tpl.photos : [];
+  // ภาพสต็อก/ลายน้ำ (PHOTO_FLAGS) ไม่ใส่อัตโนมัติ — ทีมยืนยันสิทธิ์แล้วอัปโหลดเองได้
+  const p = templateFor(c); const tpl = p ? p.tpl.photos.filter(id => !PHOTO_FLAGS[id] || PHOTO_FLAGS[id].kind === 'site') : [];
   if (f && f.ids.length >= 6) return f.ids.slice(0, 8);
   const ids = [...(f ? f.ids : [])]; for (const x of tpl) if (ids.length < 8 && !ids.includes(x)) ids.push(x);
   return ids;
@@ -1777,7 +1781,7 @@ function composeBase(c: Camp, plan: Plan, titleExtraLines = 0) {
   const autoBudget = c.durationMode !== 'overnight' ? [
     'ค่าอุปกรณ์การจัดกิจกรรม', `ค่าวิทยากรและทีมงานผู้เชี่ยวชาญ ${staff} ท่าน`, 'ค่าเดินทางวิทยากร', 'ค่าของรางวัล สำหรับผู้เข้าร่วม', 'ค่าประสานงาน'
   ] : [
-    c.nights > 0 && `ค่าที่พัก ${c.nights} คืน ${c.venue}`, main > 0 && `ค่าอาหาร ${main} มื้อ (${parts})`, m.s > 0 && `ค่าอาหารว่าง ${m.s} มื้อ`,
+    c.nights > 0 && `ค่าที่พัก ${c.nights} คืน${hasVal(c.venue) ? ' ' + String(c.venue).trim() : ''}`, main > 0 && `ค่าอาหาร ${main} มื้อ (${parts})`, m.s > 0 && `ค่าอาหารว่าง ${m.s} มื้อ`,
     'ค่าห้องประชุมสัมมนารองรับการทำกิจกรรม', `ค่าวิทยากรและทีมงาน จำนวน ${staff} ท่าน`, 'ค่าเดินทางวิทยากร',
     plan.hasTrip && 'ค่ากิจกรรมทัศนศึกษาแหล่งเรียนรู้', 'ค่าอุปกรณ์การจัดค่ายทั้งหมด'
   ].filter(Boolean) as string[];
@@ -1823,7 +1827,9 @@ function composeBase(c: Camp, plan: Plan, titleExtraLines = 0) {
       const items = sec.acts ? tActs : isObj && !tObj.length ? objectives : (sec.items || []).map(F);
       cover.push({ k: sec.k, h: sec.h, items, first: isObj });
     }
-    const tBudget = exact ? [...budgetFromTemplate(tt.budget, c, plan, staff), ...addonBudget] : autoBudget;
+    // แม่แบบที่แกะงบจากต้นฉบับไม่ได้ (เช่น STM o21 budget = []) → ใช้งบอัตโนมัติจากกำหนดการจริง ไม่ปล่อยหัวข้องบว่าง
+    const fromTpl = exact ? budgetFromTemplate(tt.budget || [], c, plan, staff) : [];
+    const tBudget = exact && fromTpl.length >= 2 ? [...fromTpl, ...addonBudget] : autoBudget;
     const titleTh = F(tt.titles[0] || `หลักสูตร “${nameTh}”`), titleEn = tt.titles[1] ? F(tt.titles[1]) : '';
     return { ...base, objectives: tObj.length ? tObj : objectives, acts: tActs.length ? tActs : base.acts, integ: tInteg.length ? tInteg : integ,
       autoBudget: tBudget, budget: custom.length ? custom : tBudget, titleTh, nameTh: titleTh, titleEn, cover: withAddonSec(cover), source: tt.source };
@@ -1946,6 +1952,9 @@ export function check(c: Camp, plan: Plan): { ok: boolean; msg: string; soft?: b
     ...((plan.pickWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
     ...((plan.extWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
     ...((plan.timeWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
+    // ภาพสถานที่ทัศนศึกษาที่ไม่ใช่ภาพของทีม (ทีมติดป้ายไว้) — ใส่ได้ แต่ต้องยืนยันสิทธิ์ก่อนส่ง
+    ...(() => { const ids = c.actImgs && c.actImgs.length ? c.actImgs.map(i => i.src || '') : photoIdsFor(c); const n = ids.filter(id => PHOTO_FLAGS[id]?.kind === 'site').length;
+      return n ? [{ ok: false, soft: true, msg: `ภาพกิจกรรม ${n} รูปเป็นภาพสถานที่ทัศนศึกษาที่ไม่ใช่ภาพของทีม — ยืนยันสิทธิ์ก่อนส่ง หรือเปลี่ยนเป็นภาพค่ายจริงในขั้น "ภาพ"` }] : []; })(),
     ...(plan.editMissed ? [{ ok: false, soft: true, msg: `แก้ไขกำหนดการ ${plan.editMissed} แถว หาแถวเดิมไม่พบแล้ว (กำหนดการเปลี่ยน) — ตรวจในขั้น "กำหนดการ"` }] : []),
     ...((c.actsOverride || []).map(x => String(x ?? '').trim()).filter(Boolean).map((x, i) => actInSchedule(x, plan) ? null : { ok: false, soft: true, msg: `กิจกรรมเชิงบูรณาการข้อ ${i + 1} "${x.slice(0, 40)}" ไม่พบในกำหนดการ` }).filter(Boolean) as { ok: boolean; msg: string; soft?: boolean }[]),
     ...(plan.mix ? [{ ok: true, soft: true, msg: `ธีมรายวัน: ${plan.mix.map(m => `วันที่ ${m.day} ${m.label}`).join(' · ')}` },
