@@ -33,6 +33,7 @@
         "region": { "enum": ["central", "isan", "north", "south"], "description": "ภาคสำหรับเลือกหัวกระดาษ; เว้นว่าง = อนุมานจาก province อัตโนมัติ" },
         "school": { "type": "string" },
         "level": { "type": "string", "description": "ระดับชั้น เช่น ม.1-2" },
+        "studentGroup": { "type": "string", "description": "กลุ่มนักเรียนตามบรีฟ เช่น ห้องเรียนพิเศษ SMTE (ว่าง = ไม่ระบุ)" },
         "students": { "type": "integer", "minimum": 0 },
         "teachers": { "type": "integer", "minimum": 0 },
         "days": { "type": "integer", "minimum": 1, "maximum": 7 },

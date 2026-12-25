@@ -49,6 +49,8 @@ export interface Row { time: string; title: string; sub?: string[]; slot?: numbe
 export interface Day { day: number; items: Row[] }
 export interface Camp {
   docCode: string; subject: Subject; courseCode?: string; school: string; level: string;
+  /** กลุ่มนักเรียนตามบรีฟ เช่น "ห้องเรียนพิเศษ SMTE" — ว่าง = ไม่ระบุ (ห้ามใส่ "ห้องเรียนพิเศษ" เองถ้าบรีฟไม่ได้บอก) */
+  studentGroup?: string;
   /** รายการงบประมาณที่ทีมแก้เอง (ว่าง = ระบบสร้างอัตโนมัติจากที่พัก/มื้ออาหาร/ทีมงาน) */
   budgetItems?: string[];
   /** แสดงครูผู้ดูแลในเอกสาร — ไม่ระบุ = อัตโนมัติ (พักค้าง: แสดง · Day Camp/ครึ่งวัน: ตัดออก เพราะไม่ต้องดูแลครู) */
@@ -401,6 +403,7 @@ function sanitizeTypes(out: Camp, raw: any) {
     else if (typeof v === 'string' && /^\s*[0-9๐-๙][0-9๐-๙,]*(\.[0-9๐-๙]+)?\s*$/.test(v)) n = Number(toArabic(v).replace(/[,\s]/g, ''));
     o[k] = n === null || !Number.isFinite(n) ? b[k] : (['students', 'teachers', 'days', 'nights', 'validDays'].includes(k) ? Math.round(n) : n);
   }
+  if (raw && 'studentGroup' in raw) o.studentGroup = typeof raw.studentGroup === 'string' ? raw.studentGroup.slice(0, 80) : undefined;
   for (const k of STR_FIELDS) { const v = raw?.[k]; o[k] = typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : b[k]; }
   const t = typeof raw?.startTime === 'string' ? /^\s*(\d{1,2})[.:](\d{2})\s*(น\.?)?\s*$/.exec(toArabic(raw.startTime)) : null;
   o.startTime = t && +t[1] < 24 && +t[2] < 60 ? `${t[1].padStart(2, '0')}.${t[2]}` : b.startTime;
@@ -484,6 +487,7 @@ export function readBrief(raw: string, base: Camp): BriefRead {
     if (name.length > 'โรงเรียน'.length + 1) { c.school = name.replace(/\s*\(\s*/g, ' (').replace(/\s*\)/g, ')').replace(/\s{2,}/g, ' '); found.push('school'); }
   }
   // ระดับชั้น: ม.1-3 / ป.4-6 / มัธยมศึกษาปีที่ 1-3 / ประถมศึกษาปีที่ 4-6 / มัธยมต้น-ปลาย
+  { const g = studentGroupIn(th); if (g) { c.studentGroup = g; found.push('studentGroup'); } }
   if ((m = t.match(/([มป])\.\s*(\d)(?:\s*[-–]\s*(?:[มป]\.\s*)?(\d))?/))) { c.level = `${m[1]}.${m[2]}${m[3] ? '-' + m[3] : ''}`; found.push('level'); }
   else if ((m = t.match(/(มัธยม|ประถม)ศึกษาปีที่\s*(\d)(?:\s*[-–]\s*(\d))?/))) { c.level = `${m[1] === 'มัธยม' ? 'ม' : 'ป'}.${m[2]}${m[3] ? '-' + m[3] : ''}`; found.push('level'); }
   else if (/มัธยม(?:ศึกษา)?\s*ตอนต้น|ม\.\s*ต้น/.test(t)) { c.level = 'ม.1-3'; found.push('level'); }
@@ -509,13 +513,15 @@ export function readBrief(raw: string, base: Camp): BriefRead {
   if ((m = t.match(/(?:ลด\s*เหลือ(?:\s*เพียง)?|ราคา\s*พิเศษ|เหลือ(?:\s*เพียง)?|โปรโมชั่น|โปร)\s*(?:ท่านละ|คนละ|หัวละ)?\s*([\d,]{3,})/))) { c.specialPrice = num(m[1]); found.push('specialPrice'); }
   if (!found.includes('normalPrice') && !found.includes('specialPrice') && (m = t.match(/(?:ราคา(?:ขาย)?|ท่านละ|คนละ|หัวละ)\s*([\d,]{3,})\s*บาท/))) { c.normalPrice = c.specialPrice = num(m[1]); found.push('normalPrice', 'specialPrice'); }
   // ---- สถานที่/โรงแรม: "ณ …" / "จัดที่ …" / "สถานที่ …" / "พักที่ …" / หรือคำว่า โรงแรม…/…รีสอร์ท ----
-  const VSTOP = '(?=\\s*(?:ราคา|งบประมาณ|งบ|โทร|ติดต่อ|โดย|จังหวัด|จ\\.|อำเภอ|วันที่|นักเรียน|จำนวน|ครู|เป็นเวลา|ห้อง(?:ละ|พัก)|คืนละ|รถ(?:บัส|ตู้)|ค่ะ|ครับ|นะคะ|$)|[,;])';
+  const VSTOP = '(?=\\s*(?:ราคา|งบประมาณ|งบ|โทร|ติดต่อ|โดย|จังหวัด|จ\\.|อำเภอ|วันที่|นักเรียน|จำนวน|ครู|เป็นเวลา|ห้อง(?:ละ|พัก)|คืนละ|รถ(?:บัส|ตู้)|ค่ะ|ครับ|นะคะ|\\d+\\s*วัน|ครึ่งวัน|ไป\\s*[-–]?\\s*กลับ|$)|[,;])';
   let venueText = '';
   if ((m = t.match(new RegExp(`(?:\\sณ|จัด(?:ค่าย)?(?:ที่|ณ)|สถานที่(?:จัด)?(?:ค่าย)?|ที่พัก(?:คือ)?|พักที่)\\s*:?\\s*(.+?)${VSTOP}`))) && m[1].trim().length >= 3) venueText = m[1];
   else if ((m = t.match(/(?:พัก|นอน)(?:ที่)?\s*([ก-๙A-Za-z]{2,}(?:รีสอร์ท|โรงแรม|resort|hotel)[ก-๙A-Za-z]*)/i))) venueText = m[1];   // "พักภูวิวรีสอร์ท"
   else if ((m = t.match(/([A-Z][\w&'.-]*(?:\s+[A-Z][\w&'.-]*)*\s+(?:Hotel|Resort|Spa|Villa|Inn|Lodge)\b(?:\s+(?:and\s+)?[A-Z][\w&'.-]*)*)/))) venueText = m[1];   // ชื่ออังกฤษ เช่น Fortune Hotel Korat
   else if ((m = t.match(new RegExp(`((?:โรงแรม|รีสอร์ท|resort|hotel)\\S*(?:\\s(?!ราคา|จังหวัด|วันที่)\\S+){0,3}?)${VSTOP}`, 'i')))) venueText = m[1];
   venueText = venueText.replace(/^(ที่|ณ)\s*/, '').replace(/[.\s]+$/, '').trim();
+  // "จัดที่โรงเรียน" = ที่โรงเรียนของลูกค้าเอง → ใช้ชื่อโรงเรียนเป็นสถานที่ (เดิมเอกสารเขียนสถานที่ว่า "โรงเรียน")
+  if (/^(?:ที่)?โรงเรียน(?:เอง|ของ\S*)?$/.test(venueText) && c.school && found.includes('school')) venueText = c.school;
   // จับคู่กับคลัง: จากชื่อในข้อความ หรือจากทั้งบรีฟ เพื่อเติมทัศนศึกษา/ผู้ติดต่อ/จังหวัด
   // จับคู่ด้วย "ชื่อเฉพาะ" (ตัดคำนำหน้าทั่วไป โรงแรม/รีสอร์ท ออกก่อน) — กันจับผิด เช่น เชียงใหม่ฮิลล์ ≠ เชียงคานฮิลล์
   const core = (s: string) => s.replace(/^(โรงแรม|รีสอร์ท|ณ)\s*/g, '').replace(/\s+/g, '');
@@ -534,9 +540,24 @@ export function readBrief(raw: string, base: Camp): BriefRead {
   }
   // จังหวัด: ระบุชัดในบรีฟ > จากชื่อสถานที่ (พัทยา→ชลบุรี) > ชื่อจังหวัดที่อยู่นอกชื่อโรงเรียน
   const noSchool = c.school && found.includes('school') ? t.replace(toArabic(c.school), ' ') : t;
-  if ((m = t.match(/(?:จังหวัด|จ\.)\s*([ก-๙]+)/)) && PROVINCES.includes(m[1])) c.province = m[1];
+  // "โรงเรียน X จังหวัด Y" = จังหวัดของโรงเรียน ไม่ใช่ของที่พัก (เดิมเอกสารเขียน "Kasalong Resort and Spa จังหวัดขอนแก่น" ทั้งที่อยู่ชลบุรี)
+  const schoolAt = c.school && found.includes('school') ? t.indexOf(toArabic(c.school)) : -1;
+  const provHits = [...t.matchAll(/(?:จังหวัด|จ\.)\s*([ก-๙]+)/g)].filter(x => PROVINCES.includes(x[1]));
+  const ofSchool = (x: RegExpMatchArray) => schoolAt >= 0 && x.index! >= schoolAt && x.index! - (schoolAt + toArabic(c.school).length) <= 3;
+  const explicit = provHits.find(x => !ofSchool(x)); const schoolProv = provHits.find(ofSchool);
+  const catHit = (() => {
+    if (!venueText) return '';
+    for (const [re, name] of VENUE_ALIAS) if (re.test(venueText)) { const v = VENUE_CAT.find(x => x.name === name); if (v && v.province) return v.province; }
+    const k = placeKey(venueText); if (k.length < 5) return '';
+    const v = VENUE_CAT.find(x => { const n = placeKey(x.name); return n.length >= 5 && (k.includes(n.slice(0, 8)) || n.includes(k.slice(0, 8))); });
+    return v && v.province ? v.province : '';
+  })();
+  const atSchool = (!venueText || /^(?:ที่)?โรงเรียน(?:เอง|ของ\S*)?$/.test(venueText.trim()) || (!!c.school && venueText === c.school)) && !known;
+  if (explicit) c.province = explicit[1];
+  else if (catHit) c.province = catHit;
   else if (venueText && provinceIn(venueText)) c.province = provinceIn(venueText);
-  else if (!known && !c.province && provinceIn(noSchool)) c.province = provinceIn(noSchool);
+  else if (schoolProv && atSchool) c.province = schoolProv[1];
+  else if (!known && !c.province && !schoolProv && provinceIn(noSchool)) c.province = provinceIn(noSchool);
   if (c.province && c.province !== base.province) found.push('province');
   // ตรวจจับหลักสูตร (ธีม) จริงจากบรีฟก่อน — ได้คลังกิจกรรมตรงธีม
   // กิจกรรมเสริม: "เสริม/พ่วง/+/add-on ภาษาอังกฤษ|จีน|คณิต" → addons (ตัดวลีนี้ออกก่อนตรวจหลักสูตรหลัก ไม่ให้ธีมหลักเพี้ยน)
@@ -610,6 +631,18 @@ export function briefFields(c: Camp, found: string[]): BriefField[] {
     ...(c.addons && c.addons.length ? [{ key: 'addons', label: 'กิจกรรมเสริม', value: c.addons.map(a => addonLabel(a.code)).join(' + '), ok: true }] : [])
   ];
 }
+/** กลุ่มนักเรียนจากข้อความบรีฟ: "ห้องเรียนพิเศษ" + ชื่อโครงการสั้น ๆ ที่ตามมา (SMTE/EP/วิทย์-คณิต …) — ไม่พบ = '' */
+export const studentGroupIn = (t: string): string => {
+  const m = String(t || '').match(/ห้องเรียนพิเศษ(?:\s*(?:[A-Za-z][A-Za-z0-9.-]{1,11}|วิทย์\s*[-–]?\s*คณิต|วิทยาศาสตร์(?:\s*[-–]?\s*คณิตศาสตร์)?|คณิตศาสตร์|ภาษาอังกฤษ|ภาษาจีน)(?![ก-๙A-Za-z]))?/);
+  return m ? m[0].replace(/\s+/g, ' ').trim() : '';
+};
+// สิ่งที่ราคารวม (ใบเสนอราคา) ต้องตรงกับรายการงบจริง — เดิมเขียน "รวมที่พัก อาหาร…" ทุกฉบับ แม้งบของแม่แบบไม่มีค่าที่พัก
+const inclText = (budget: string[]): string => {
+  const b = budget.join(' ');
+  const has = [/ที่พัก/.test(b) && 'ที่พัก', /อาหาร/.test(b) && 'อาหาร', /วิทยากร/.test(b) && 'วิทยากร', /อุปกรณ์/.test(b) && 'อุปกรณ์'].filter(Boolean);
+  return has.length ? `รวม${has.join(' ')} ตามรายละเอียดในโปรแกรม` : 'ตามรายละเอียดในโปรแกรม';
+};
+const groupText = (c: Camp): string => { const g = String(c.studentGroup || '').trim().replace(/^นักเรียน\s*/, ''); return g ? g : ''; };
 export function parseBrief(t: string, base: Camp): Camp { return readBrief(t, base).camp; }
 // ตรวจจับหลักสูตร (ธีม) จากข้อความบรีฟ ด้วยคีย์เวิร์ดเฉพาะธีม
 const COURSE_KEYS: [string, RegExp][] = [
@@ -619,7 +652,7 @@ const COURSE_KEYS: [string, RegExp][] = [
   ['PL FOR 0110', /นิติ\s*วิทย|forensic|สืบสวน|ชีววิทยา/i],
   ['PL TI 0116', /โดรน|drone/i],
   ['PL COD 0111', /หุ่นยนต์|robot|โค้ดดิ้ง|coding/i],
-  ['PL ITD 0113', /สตาร์ท\s*อัพ|startup|ดิจิทัล|ธุรกิจ/i],
+  ['PL ITD 0113', /สตาร์ท\s*อัพ|startup|ดิจิทัล|ธุรกิจ|สารสนเทศ|ไอที|\bIT\s*(?:Digital|camp)|IT\s*Digital/i],
   ['PL CHI 0109', /จีน|chinese|แมนดาริน|mandarin/i],
   ['PL LEA 0102', /ผู้นำ|leadership|สมรรถนะ|\beq\b/i],
   ['PL PRE 0105', /pre[-\s]?genius|อัจฉริยะ|คณิต.*วิทย|วิทย.*คณิต/i],
@@ -1468,7 +1501,31 @@ function buildEngineSchedule(c: Camp): Plan {
     if (own.length) reserved[k] = own.slice(0, k === 'night' ? Math.max(1, c.nights) : 1);
   }
   const useN: Partial<Record<Kind, number>> = {};
+  // ภาคค่ำหลายคืน: ใช้กิจกรรมกลางคืนจริงจากโปรแกรมของทีม (แม่แบบทุกระยะเวลาของหลักสูตร) + คลังของหลักสูตร ตามลำดับ
+  // หมดแล้วค่อยวนซ้ำ ติดป้าย "(ต่อยอด)" (กฎเหล็กข้อ 4) — เดิมใช้รายการเดียวซ้ำทุกคืนโดยไม่บอก (เช่น “Robot Showcase & Awards” 3 คืน)
+  let nightList: Activity[] | null = null;
+  const nightsFor = (): Activity[] => {
+    if (nightList) return nightList;
+    const out: Activity[] = []; const seen = new Set<string>();
+    const dayKeys = new Set(cores.map(x => actKey(x.title)));
+    const push = (a: Activity) => { const key = actKey(a.title); if (!key || seen.has(key)) return; seen.add(key); out.push(a); };
+    if (c.courseCode) of('night').filter(a => a.courseCode === c.courseCode).forEach(push);
+    if (c.courseCode) for (const t of templatesOf(c.courseCode).slice().sort((x, y) => x.dur.localeCompare(y.dur))) for (const row of t.days) for (const r of row) {
+      const m = String(r.t || '').match(/^(\d{1,2})[.:](\d{2})/); if (!m || +m[1] * 60 + +m[2] < 18 * 60 + 30) continue;
+      const title = String(r.x || '').trim();
+      if (!title || /พักผ่อน|ฝันดี|sweet\s*dream|good\s*night|rest|อาหาร|dinner|สรุป|ถอดบทเรียน|AAR|เดินทาง|เช็ค|ทัศนศึกษา|ล้างหน้า|ทำธุระ/i.test(title) || /[{⟦]/.test(title)) continue;
+      if (dayKeys.has(actKey(title))) continue;          // ใช้เป็นกิจกรรมกลางวันอยู่แล้ว ไม่ซ้ำตอนค่ำ
+      push({ id: 'tpln-' + actKey(title).slice(0, 40), subjects: [c.subject], kind: 'night', title, courseCode: c.courseCode } as Activity);
+    }
+    (reserved.night || []).forEach(push);                 // กิจกรรมที่เดาจากคำสำคัญ (เช่น showcase) ไว้ท้ายสุด
+    return (nightList = out);
+  };
   const pick1 = (k: Kind): Activity => {
+    if (k === 'night' && c.courseCode && nightsFor().length) {
+      const L = nightsFor(); const i = useN.night || 0; useN.night = i + 1;
+      const a = L[i % L.length];
+      return i < L.length ? a : { ...a, title: `${a.title.replace(/\s*[-–]?\s*(Part|EP)\.?\s*\d+\s*$/i, '')}\u00A0(ต่อ\u2060ยอด)` };
+    }
     const list = reserved[k];
     if (list && list.length) { const i = useN[k] || 0; useN[k] = i + 1; return list[i % list.length]; } // หลายคืน → หมุนกิจกรรมของหลักสูตร
     const direct = of(k)[0];
@@ -1521,7 +1578,7 @@ function buildEngineSchedule(c: Camp): Plan {
         else if (coresD.length) { const a = coresD[coreIdx % coresD.length]; const rep = Math.floor(coreIdx / coresD.length) > 0; coreIdx++; name = rep ? `${stripPart(a.title)}\u00A0(ต่อ\u2060ยอด)` : a.title; act(a); if (!rep) name = stripPart(a.title); }
         else name = 'กิจกรรมฐานการเรียนรู้เชิงบูรณาการ';
         if (isSteam) put(`กิจกรรม ${mission}${label ? ' ' + label : ''}`, dur, [name]);
-        else put(name, dur);                                     // หลักสูตรอื่น: ชื่อกิจกรรมของหลักสูตรเป็นหัวข้อช่วงโดยตรง
+        else put(kijRow(name), dur);                                     // หลักสูตรอื่น: ชื่อกิจกรรมของหลักสูตรเป็นหัวข้อช่วงโดยตรง
         items[items.length - 1].slot = slotIdx;
       };
       if (!first) {
@@ -1533,7 +1590,9 @@ function buildEngineSchedule(c: Camp): Plan {
           coreRow('', d1); const row = items[items.length - 1];
           const raw = row.sub && row.sub.length ? row.sub[0] : row.title; const TAG = '\u00A0(ต่อ\u2060ยอด)';
           const ext = raw.includes(TAG); const nm = stripPart(raw.replace(TAG, ''));
-          const p1 = `${nm} - Part 1${ext ? TAG : ''}`, p2 = `${nm} - Part 2${ext ? TAG : ''}`;
+          // ตามเอกสารจริง: "กิจกรรม A Part 1" (ไม่ใช่ "A. - Part 1") — หลักสูตรอื่นขึ้นต้น "กิจกรรม" + ชื่อในเครื่องหมายคำพูด; STEAM เป็นรายการย่อยใต้ STEAM Mission
+          const lab = row.sub && row.sub.length ? nm : asKijakam(nm.replace(/\.\s*$/, ''));
+          const p1 = `${lab} Part 1${ext ? TAG : ''}`, p2 = `${lab} Part 2${ext ? TAG : ''}`;
           if (row.sub && row.sub.length) row.sub = [p1]; else row.title = p1;
           if (gapTitle) put(gapTitle, gap);
           const slot = row.slot;
@@ -1602,7 +1661,7 @@ function buildEngineSchedule(c: Camp): Plan {
       const open = (title: string, sub?: string[]) => { items.push({ time: `${fmt(cur)} น. เป็นต้นไป`, title, sub }); };
       switch (tk) {
         case 'depart': { const dur = Math.round(travelH * 60); put(`ออกเดินทางจาก${c.school}`, dur); break; }
-        case 'arrive': put(`เดินทางถึง ณ ${c.venue}`, 30); break;
+        case 'arrive': put(hasVal(c.venue) ? `เดินทางถึง ณ ${String(c.venue).trim()}` : 'เดินทางถึงสถานที่จัดกิจกรรม', 30); break;
         case 'lunch?': case 'lunch': if (tk === 'lunch?' && cur > 13 * 60) break; meals.l++; put(`รับประทานอาหารกลางวัน (${++mealNo})`, 60, undefined, ANCH.lunch); break;
         case 'breakfast': meals.b++; put(`รับประทานอาหารเช้า (${++mealNo})`, 60, undefined, ANCH.breakfast); break;
         case 'dinner': meals.d++; put(`รับประทานอาหารเย็น (${++mealNo})`, 60, undefined, ANCH.dinner); break;
@@ -1623,7 +1682,7 @@ function buildEngineSchedule(c: Camp): Plan {
             const a = cores[coreIdx % cores.length];
             const repeat = Math.floor(coreIdx / cores.length) > 0;
             coreIdx++;
-            put(repeat ? `${a.title}\u00A0(ต่อ\u2060ยอด)` : a.title, dur, act(a));
+            put(repeat ? `${kijRow(a.title)}\u00A0(ต่อ\u2060ยอด)` : kijRow(a.title), dur, act(a));
           } else {
             // ไม่มีกิจกรรมในคลังเลย (วิชาที่ยังไม่ได้ตั้งค่า) — ใส่ฐานกลางเพื่อไม่ให้ค้าง
             put('กิจกรรมฐานการเรียนรู้เชิงบูรณาการ', dur);
@@ -1652,6 +1711,13 @@ function buildEngineSchedule(c: Camp): Plan {
 
 /* ===================== SENTENCE COMPOSER ===================== */
 export const actBase = (t: string) => tidyTitle(t).replace(/\s*\(ต่อยอด\)\s*$/, '').replace(/\s*[-–]?\s*(EP|Part)\.?\s*\d+\s*$/i, '').replace(/\s*#EP\.?\s*\d+\s*$/i, '').trim();
+// ชื่อแถวกิจกรรมในกำหนดการ (เครื่องจัดอัตโนมัติ) ให้ขึ้นต้น "กิจกรรม" + ชื่อในเครื่องหมายคำพูด แบบไฟล์ทีม — คง Part/EP ท้ายชื่อไว้
+export const kijRow = (t: string): string => {
+  const s = String(t || '').trim();
+  if (!s || /^(กิจกรรม|เรียนรู้|ถอดบทเรียน|สรุป|ทัศนศึกษา|พิธี|Activity\b|Workshop\b|Have\b|Time for\b)/i.test(s)) return s;
+  const m = s.match(/^(.*?)(\s*[-–]?\s*(?:Part|EP)\.?\s*\d+)?\s*$/i)!; const nm = m[1].trim().replace(/\.\s*$/, ''); const tail = m[2] ? ' ' + m[2].replace(/^\s*[-–]?\s*/, '') : '';
+  return (/[“"”]/.test(nm) ? `กิจกรรม${nm}` : `กิจกรรม “${nm}”`) + tail;
+};
 export const asKijakam = (t: string) => { const x = actBase(t); if (/^กิจกรรม/.test(x)) return x; return /[“"”]/.test(x) ? `กิจกรรม${x}` : `กิจกรรม “${x}”`; };
 const baseName = actBase;
 /* ===================== กิจกรรมเชิงบูรณาการ ↔ กำหนดการ =====================
@@ -1765,8 +1831,9 @@ function composeBase(c: Camp, plan: Plan, titleExtraLines = 0) {
   // กิจกรรมเชิงบูรณาการ = ตรงกับกำหนดการเท่านั้น (alignActs) · ทีมแก้เอง → actsOverride
   //   บรรทัดระยะเวลายาวจนขึ้นบรรทัดใหม่ (ธีมรายวัน + Add-on) → ลดรายการ 1 ข้อ ให้ปกยังพอดี 1 หน้า
   const own = (c.actsOverride || []).map(x => String(x ?? '').trim()).filter(Boolean);
-  const mixActs = (orig: string[]): string[] => {
+  const mixActs = (orig: string[], cap?: number): string[] => {
     if (own.length) return own;
+    if (cap && cap > 0 && cap < orig.length) return alignActs(orig, plan, Math.max(3, cap - titleExtraLines));
     // ชื่อค่ายรวมวิชายาวขึ้นจนเพิ่มบรรทัด → ลดรายการเท่าจำนวนบรรทัดที่เพิ่ม ให้ปกยังพอดี 1 หน้า
     return alignActs(orig, plan, Math.max(3, orig.length - titleExtraLines));
   };
@@ -1794,7 +1861,8 @@ function composeBase(c: Camp, plan: Plan, titleExtraLines = 0) {
   const nm = rawName.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
   const nameTh = nm ? nm[1].trim() : rawName;      // ชื่อไทยล้วน (ไม่มีวงเล็บอังกฤษ)
   const enName = nm ? nm[2].trim() : S.en;          // อังกฤษในวงเล็บ (หรือชื่อ EN มาตรฐานของวิชา)
-  const p1 = `นักเรียนห้องเรียนพิเศษ${c.level ? ` ระดับชั้น ${c.level}` : ''} จำนวน ${c.students} คน`;
+  // เดิมพิมพ์ "นักเรียนห้องเรียนพิเศษ" ทุกฉบับ (ติดมาจากเอกสารจริงงานหนึ่ง) — ใส่เฉพาะเมื่อบรีฟบอก
+  const p1 = `นักเรียน${groupText(c)}${c.level ? ` ระดับชั้น ${c.level}` : ''} จำนวน ${c.students} คน`;
   const p2 = showTeachers(c) ? `คุณครูผู้ดูแล ${c.teachers} คน รวม ${total} คน` : '';
 
   // กิจกรรมเสริม (Add-on): 1 บรรทัด/วิชา = ชื่อกิจกรรมที่ลงกำหนดการจริง · งบอัตโนมัติเพิ่ม "ค่าจัดกิจกรรมเสริม…"
@@ -1810,7 +1878,9 @@ function composeBase(c: Camp, plan: Plan, titleExtraLines = 0) {
     const F = (x: string) => fillTpl(x, c);
     const exact = !!plan.tpl!.exact;
     const secOf = (re: RegExp) => tt.secs.find(x => x.k === 'list' && re.test(x.h || ''));
-    const tActs = mixActs(exact ? ((tt.secs.find(x => x.acts) || { items: [] as string[] }).items || []).map(F) : acts);
+    const tplActs = ((tt.secs.find(x => x.acts) || { items: [] as string[] }).items || []);
+    // ไม่มีแม่แบบระยะนี้ (เช่น 4 วัน 3 คืน) แต่ใช้หน้าปกของแม่แบบใกล้สุด → จำนวนข้อไม่เกินของแม่แบบ ไม่งั้นปกล้นไปหน้า 2 (ENV 4ว3ค)
+    const tActs = mixActs(exact ? tplActs.map(F) : acts, exact ? undefined : tplActs.length);
     const tObj = ((secOf(/^วัตถุประสงค์/) || { items: [] as string[] }).items || []).map(F);
     const tInteg = ((secOf(/^บูรณาการ/) || { items: [] as string[] }).items || []).map(F);
     const cover: CoverSec[] = [];
@@ -1952,6 +2022,21 @@ export function check(c: Camp, plan: Plan): { ok: boolean; msg: string; soft?: b
     ...((plan.pickWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
     ...((plan.extWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
     ...((plan.timeWarn || []).map(m => ({ ok: false, soft: true, msg: m }))),
+    // งบที่ขึ้นกับว่าราคานี้รวมอะไร — ไม่เดา แต่บอกให้ยืนยันก่อนส่ง (ต้นฉบับทีมหลายไฟล์ไม่รวมที่พัก/อาหาร)
+    ...(() => {
+      if (c.budgetItems && c.budgetItems.some(x => String(x).trim())) return [];
+      let kk: { budget: string[] } | null = null; try { kk = compose(c, plan); } catch { return []; }
+      const bud = kk!.budget.join(' '); const out: { ok: boolean; soft: boolean; msg: string }[] = [];
+      const tp = plan.tpl; const tt = tp && tp.exact ? (c.pastTpl && tp.id === c.pastTpl.id ? c.pastTpl : templateById(tp.id)) : undefined;
+      if (tt && (tt.budget || []).filter(x => String(x).trim()).length < 2)
+        out.push({ ok: false, soft: true, msg: 'แม่แบบนี้อ่านรายการงบจากไฟล์ต้นฉบับไม่ได้ ระบบใส่งบมาตรฐานจากกำหนดการให้ — ตรวจว่าตรงกับสิ่งที่ราคานี้รวมไว้จริง' });
+      if (c.durationMode === 'overnight' && c.nights > 0 && !/ที่พัก/.test(bud))
+        out.push({ ok: false, soft: true, msg: 'ค่ายค้างคืนแต่รายการงบไม่มีค่าที่พัก (ตามไฟล์ต้นฉบับของทีม) — ยืนยันว่าราคานี้ไม่รวมที่พัก หรือเพิ่มรายการในขั้น "ราคา & งบ"' });
+      // ไป-กลับ: งบมาตรฐานทีมไม่รวมอาหาร (ตาม docs/REA_PROGRAM_LAYOUT.md) จึงเตือนเฉพาะค่ายค้างคืน
+      if (c.durationMode === 'overnight' && allItems.some(r => mealKind(r.title, r.time) && mealKind(r.title, r.time) !== 's') && !/อาหาร/.test(bud))
+        out.push({ ok: false, soft: true, msg: 'กำหนดการมีมื้ออาหารแต่รายการงบไม่มีค่าอาหาร (ตามไฟล์ต้นฉบับของทีม) — ยืนยันว่าราคานี้ไม่รวมอาหาร หรือเพิ่มรายการในขั้น "ราคา & งบ"' });
+      return out;
+    })(),
     // ภาพสถานที่ทัศนศึกษาที่ไม่ใช่ภาพของทีม (ทีมติดป้ายไว้) — ใส่ได้ แต่ต้องยืนยันสิทธิ์ก่อนส่ง
     ...(() => { const ids = c.actImgs && c.actImgs.length ? c.actImgs.map(i => i.src || '') : photoIdsFor(c); const n = ids.filter(id => PHOTO_FLAGS[id]?.kind === 'site').length;
       return n ? [{ ok: false, soft: true, msg: `ภาพกิจกรรม ${n} รูปเป็นภาพสถานที่ทัศนศึกษาที่ไม่ใช่ภาพของทีม — ยืนยันสิทธิ์ก่อนส่ง หรือเปลี่ยนเป็นภาพค่ายจริงในขั้น "ภาพ"` }] : []; })(),
@@ -2208,7 +2293,7 @@ export function buildDoc(kind: DocKind, c0: Camp, planIn?: Plan, k0?: ReturnType
       tbl([new TableRow({ tableHeader: true, children: hd.map((h, i) => cell([P(h, { b: true, color: 'FFFFFF', al: CTR, after: 0 })], cols[i], { fill: BLUE, border: 'box' })) }),
         new TableRow({ children: [
           cell([P('1', { al: CTR, after: 0 })], cols[0], { border: 'box' }),
-          cell([P(k.titleTh, { after: 0 }), P(`${k.dur} · ${c.dates}`, { sz: 14, after: 0 }), ...(k.addonItems.length ? [P(k.addonItems.join(' · ') + (addonPriceNote(c) ? ' ' + addonPriceNote(c) : ''), { sz: 14, after: 0 })] : []), P(`นักเรียน${c.level ? ' ' + c.level : ''} · รวมที่พัก อาหาร วิทยากร อุปกรณ์ ตามรายละเอียดในโปรแกรม`, { sz: 14, after: 0 })], cols[1], { border: 'box' }),
+          cell([P(k.titleTh, { after: 0 }), P(`${k.dur} · ${c.dates}`, { sz: 14, after: 0 }), ...(k.addonItems.length ? [P(k.addonItems.join(' · ') + (addonPriceNote(c) ? ' ' + addonPriceNote(c) : ''), { sz: 14, after: 0 })] : []), P(`นักเรียน${groupText(c)}${c.level ? ' ' + c.level : ''} · ${inclText(k.budget)}`, { sz: 14, after: 0 })], cols[1], { border: 'box' }),
           cell([P(String(c.students), { al: CTR, after: 0 })], cols[2], { border: 'box' }),
           cell([P(money(c.specialPrice), { al: RGT, after: 0 })], cols[3], { border: 'box' }),
           cell([P(money(total), { al: RGT, after: 0 })], cols[4], { border: 'box' })] }),
