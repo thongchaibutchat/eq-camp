@@ -75,6 +75,43 @@ const setup = (opt = {}) => {
   ok('resumable scan: stops early then completes', first === true && r.ok && !r.left && TATA('past.list').folders.length === 4, JSON.stringify(r));
   ok('resumable scan: no duplicate rows', new Set(TATA('past.list').folders.map(f => f.id)).size === 4);
 }
+// 6) หลายปี (รุ่น 16): โฟลเดอร์ 2570 ข้างโฟลเดอร์ 2569 ถูกสแกนเอง · โฟลเดอร์ปีเก่ากว่า/ชื่ออื่นไม่เอา · แอดมินเพิ่มลิงก์โฟลเดอร์เองได้
+{ const d = drive();
+  d.folders.PM = { name: '14.งานแต่ละโปรเจค (PM)', folders: ['Y68', 'ROOT', 'Y70', 'MISC'] };
+  d.folders.Y68 = { name: '2568', folders: ['K1'] }; d.folders.K1 = { name: '681010 เก่า', files: [] };
+  d.folders.Y70 = { name: '2570', folders: ['N1', 'N2'] };
+  d.folders.N1 = { name: '700115 STEM Camp โรงเรียนปีหน้า 2 วัน 1 คืน', files: ['G1'] }; d.folders.N2 = { name: '700220 บริษัท ปีหน้า จำกัด Team Building', files: [] };
+  d.folders.MISC = { name: 'แบบฟอร์ม', folders: ['K2'] }; d.folders.K2 = { name: 'x', files: [] };
+  d.folders.EXT = { name: 'งานพิเศษ 2570', folders: ['E1'] }; d.folders.E1 = { name: '700301 English Camp โรงเรียนพิเศษ', files: [] };
+  d.files.G1 = { name: 'โปรแกรม STEM.docx', mime: DOCX, entries: [{ name: 'word/document.xml', data: XML }] };
+  const { ADM, TATA } = setup({ drive: d });
+  const s1 = ADM('past.scan'); ok('multi-year: 2569 + 2570 scanned (not 2568/แบบฟอร์ม)', s1.ok && s1.n === 6 && s1.roots === 2, JSON.stringify(s1));
+  const L = TATA('past.list'); const n1 = L.folders.find(f => f.id === 'N1');
+  ok('multi-year: row carries root + year', n1 && n1.root === 'Y70' && n1.year === '2570' && L.folders.find(f => f.id === 'J1').root === 'ROOT', JSON.stringify(n1));
+  ok('multi-year: roots listed with counts', JSON.stringify(L.roots.map(r => [r.id, r.year, r.n, r.how])) === JSON.stringify([['ROOT', '2569', 4, 'base'], ['Y70', '2570', 2, 'auto']]), JSON.stringify(L.roots));
+  ok('multi-year: 2570 docx readable', TATA('past.text', { fileId: 'G1' }).ok);
+  ok('add folder: member refused', TATA('past.root', { add: 'https://drive.google.com/drive/folders/EXT_FOLDER_ID_ABCDEFGHIJ' }).error === 'forbidden');
+  d.folders.EXT_FOLDER_ID_ABCDEFGHIJ = d.folders.EXT;
+  const a = ADM('past.root', { add: 'https://drive.google.com/drive/folders/EXT_FOLDER_ID_ABCDEFGHIJ?usp=sharing' });
+  ok('add folder: admin adds by link', a.ok && a.id === 'EXT_FOLDER_ID_ABCDEFGHIJ' && a.year === '2570', JSON.stringify(a));
+  ok('add folder: no access → noaccess', ADM('past.root', { add: 'NOPE_NOPE_NOPE_NOPE_NOPE_1' }).error === 'noaccess');
+  const s2 = ADM('past.scan'); ok('add folder: scanned next time', s2.ok && s2.n === 7 && TATA('past.list').folders.some(f => f.id === 'E1' && f.root === 'EXT_FOLDER_ID_ABCDEFGHIJ'), JSON.stringify(s2));
+  ok('remove folder', ADM('past.root', { remove: 'EXT_FOLDER_ID_ABCDEFGHIJ' }).ok && ADM('past.scan', { full: true }).roots === 2);
+}
+// 7) หลายปี + สแกนต่อจากจุดเดิม (ข้ามโฟลเดอร์ปีกลางคัน) — ครบ ไม่ซ้ำ
+{ const d = drive();
+  d.folders.PM = { name: 'PM', folders: ['ROOT', 'Y70'] }; d.folders.Y70 = { name: '2570', folders: ['N1', 'N2', 'N3'] };
+  ['N1', 'N2', 'N3'].forEach((k, i) => { d.folders[k] = { name: `7001${i}5 งาน ${k}`, files: [] }; });
+  const { ADM, TATA } = setup({ drive: d, fastClock: 7000 });
+  let r = ADM('past.scan'), k = 0; const first = r.left; while (r.ok && r.left && k++ < 30) r = ADM('past.scan');
+  const ids = TATA('past.list').folders.map(f => f.id);
+  ok('multi-year resumable: all 7, no duplicates', first && r.ok && !r.left && ids.length === 7 && new Set(ids).size === 7, JSON.stringify([r, ids]));
+}
+// รุ่นเก่า: แท็บ Past ไม่มีคอลัมน์ root/year → ถือเป็นโฟลเดอร์หลัก (ไม่ต้องสแกนใหม่ทั้งหมด)
+{ const { H, ADM, TATA } = setup();
+  ADM('past.scan'); const sh = H.files.HUB1.getSheetByName('Past');
+  ok('old rows without root → base root', TATA('past.list').folders.every(f => f.root === 'ROOT'));
+}
 // 5) ล็อกเฉพาะการสแกน — สแกนค้างอยู่ ทีมยังบันทึกงานได้ · สแกนซ้อน = busy · ค้างเกิน 6 นาที = ปล่อย
 { const { H, ADM, TATA } = setup();
   H.props.pastRun = String(Date.now());

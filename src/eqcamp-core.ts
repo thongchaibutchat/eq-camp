@@ -199,8 +199,10 @@ const mergeIds = (xs: any) => Array.isArray(xs) ? xs.map((x: any) => typeof x ==
 // หลักสูตร (ธีม) จริง 14 รายการ — ใช้เลือกคลังกิจกรรมเฉพาะธีม
 export const courseById = (code?: string): Course | undefined => COURSES.find(c => c.code === code);
 // รหัสเอกสารอ้างจากรหัสหลักสูตรจริง (เช่น PL STM 0101 → "PL STM 0101/2569") — ไม่เดา/ไม่มั่ว
+// ปีท้ายรหัส = ปี พ.ศ. ที่ออกเอกสาร (เวลาไทย) ไม่ใช่ปีที่จัดค่าย — ตามไฟล์จริงของทีม: ค่ายปี 2570 ที่เขียนโปรแกรมในปี 2569 ยังใช้ "/2569" (ชื่ออังกฤษใช้ปีค่าย เช่น STEM Camp 2027)
+export const thaiYearNow = (d: Date = new Date()): number => new Date(d.getTime() + 7 * 3600e3).getUTCFullYear() + 543;
 export const showTeachers = (c: Pick<Camp, 'includeTeachers' | 'durationMode'>): boolean => c.includeTeachers ?? (c.durationMode === 'overnight');
-export const docCodeFor = (code?: string): string => code ? `${code}/2569` : '';
+export const docCodeFor = (code?: string, at: Date = new Date()): string => code ? `${code}/${thaiYearNow(at)}` : '';
 // ภาพกิจกรรมของหลักสูตร = ภาพที่อยู่ในไฟล์ PDF/Word โปรแกรมจริงของค่ายนั้น (ทุกระยะเวลา ไม่ซ้ำ) — ไม่ใช้ภาพจากแหล่งอื่น
 export const coursePhotoIds = (code?: string): string[] => {
   const out: string[] = code && FRESH_PHOTOS[code] ? [...FRESH_PHOTOS[code].ids] : [];   // ภาพชุดใหม่ล่าสุดขึ้นก่อน
@@ -655,6 +657,8 @@ const COURSE_KEYS: [string, RegExp][] = [
   ['PL ITD 0113', /สตาร์ท\s*อัพ|startup|ดิจิทัล|ธุรกิจ|สารสนเทศ|ไอที|\bIT\s*(?:Digital|camp)|IT\s*Digital/i],
   ['PL CHI 0109', /จีน|chinese|แมนดาริน|mandarin/i],
   ['PL LEA 0102', /ผู้นำ|leadership|สมรรถนะ|\beq\b/i],
+  // ชื่อค่ายบอกชัดว่าเป็นสะเต็ม/สตรีม (เช่น "วิทยาศาสตร์ คณิตศาสตร์ และสเต็มศึกษา (STEM Camp 2027)" ในงานปี 2570) → STM ก่อนกฎ คณิต+วิทย ของ Pre-genius
+  ['PL STM 0101', /^(?![\s\S]*pre[-\s]?genius)[\s\S]*(?:สะ\s*เต็ม\s*ศึกษา|สเต็ม\s*ศึกษา|สตรีม\s*ศึกษา|\bST(?:E|EA)M\s*Camp)/i],
   ['PL PRE 0105', /pre[-\s]?genius|อัจฉริยะ|คณิต.*วิทย|วิทย.*คณิต/i],
   ['PL ENV 0106', /สิ่งแวดล้อม|environment/i],
   ['PL ENG 0104', /อังกฤษ|english/i],

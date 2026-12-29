@@ -245,8 +245,8 @@ const NSR_ID = '${sheetId}';   // ว่าง = ใช้ชีตที่ส�
 const OWNER_CODE = '${opt.owner || ''}';   // รหัสเจ้าของ: อยู่ในไฟล์นี้เท่านั้น ใช้รับสิทธิ์แอดมินครั้งแรก/กู้สิทธิ์
 const MEMBERS_SEED = ${JSON.stringify(opt.seed || [])};
 const CONFIG_SEED = ${JSON.stringify(opt.config || {})};   // ค่าตั้งต้นของทีม (แอดมินแก้ได้บนเว็บ)
-const PAST_FOLDER = '${opt.pastFolder || ''}';   // โฟลเดอร์งานที่เคยส่งจริง (เช่น "2569") — อ่านอย่างเดียว ไม่แก้ไฟล์ต้นฉบับ
-const VERSION = 15;
+const PAST_FOLDER = '${opt.pastFolder || ''}';   // โฟลเดอร์งานที่เคยส่งจริง (เช่น "2569") — อ่านอย่างเดียว ไม่แก้ไฟล์ต้นฉบับ · โฟลเดอร์ปีถัดไปข้างกัน (2570 …) หาให้เอง
+const VERSION = 16;
 function nsr_() { return NSR_ID ? SpreadsheetApp.openById(NSR_ID) : SpreadsheetApp.getActiveSpreadsheet(); }
 // สคริปต์เดี่ยว: ติดตั้งตัวจับ "มีคนแก้ชีต" ให้เองครั้งแรก (สคริปต์ผูกชีตใช้ onEdit ธรรมดา)
 function ensureTrigger_() { if (!NSR_ID) return; var p = props_(); if (p.getProperty('trig') === NSR_ID) return;
@@ -297,7 +297,8 @@ function route_(q) {
     case 'board': { var b = events_(q.from); b.jobs = jobs_().filter(function (j) { return !j.deleted; }).map(function (j) { delete j.snap; return j; }); b.status = statuses_(); b.team = team_(q.who); return b; }
     case 'me': return { ok: true };
     // คลังงานเก่า (อ่านอย่างเดียว): รายการโฟลเดอร์งาน + ไฟล์ · ข้อความของไฟล์ Word เฉพาะไฟล์ที่อยู่ในคลังเท่านั้น
-    case 'past.list': return { ok: true, folders: pastRows_(), scannedAt: props_().getProperty('pastAt') || '', root: PAST_FOLDER ? 1 : 0 };
+    case 'past.list': { var pr = pastRows_(); return { ok: true, folders: pr, scannedAt: props_().getProperty('pastAt') || '', root: PAST_FOLDER ? 1 : 0, roots: pastRootsOut_(pr) }; }
+    case 'past.root': { var rr = pastRootSet_(String(q.add || ''), String(q.remove || '')); if (rr.ok) audit_(q, 'โฟลเดอร์งานเก่า', rr.name || String(q.remove || ''), q.add ? 'เพิ่ม' : 'เอาออก'); return rr; }
     case 'past.text': return pastText_(String(q.fileId || ''));
     case 'past.media': return pastMedia_(String(q.fileId || ''));
     case 'past.img': return pastImg_(String(q.fileId || ''), String(q.name || ''));
@@ -415,7 +416,7 @@ function cfg_() { var c = CacheService.getScriptCache(), r = null; try { r = c.g
   try { return JSON.parse(r) || {}; } catch (x) { return {}; } }
 function saveMem_(m) { props_().setProperty('members', JSON.stringify(m)); dropCache_(['mem']); ST_MEMO = null; }
 // ── ตัวตน: ลิงก์ส่วนตัว = รหัสเฉพาะคน (เก็บแค่ค่าแฮช ไม่เก็บรหัสจริง) · ลิงก์รวมเดิม = ใช้ได้เฉพาะตอนยังไม่ปิด ──
-var ADMIN_OPS = { 'config.set': 1, 'members.list': 1, 'members.save': 1, 'members.key': 1, 'legacy.set': 1, 'audit': 1, 'jobs.trash': 1, 'job.versions': 1, 'job.restore': 1, 'nsr.migrateOT': 1, 'past.scan': 1 };
+var ADMIN_OPS = { 'config.set': 1, 'members.list': 1, 'members.save': 1, 'members.key': 1, 'legacy.set': 1, 'audit': 1, 'jobs.trash': 1, 'job.versions': 1, 'job.restore': 1, 'nsr.migrateOT': 1, 'past.scan': 1, 'past.root': 1 };
 function hash_(k) { var b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'eqhub|' + k, Utilities.Charset.UTF_8);
   return b.map(function (x) { return ((x + 256) % 256).toString(16).replace(/^(.)$/, '0$1'); }).join(''); }
 function auth_(req, mem) {
@@ -701,31 +702,57 @@ function migrateOT_(ss) {
   return { ok: true, done: done.length, skip: skip, left: left, bad: bad, badIds: badAll };
 }
 // ── คลังงานเก่า: สแกนโฟลเดอร์งานจริง (เช่น 2569) → แท็บ Past ในข้อมูลกลางทีม · อ่านอย่างเดียว ไม่แตะไฟล์ต้นฉบับ ──
-var PAST_COLS = ['folderId', 'name', 'updated', 'files', 'scannedAt', 'created'];
+var PAST_COLS = ['folderId', 'name', 'updated', 'files', 'scannedAt', 'created', 'root', 'year'];
 function pastRows_() { var sh = tab_('Past', PAST_COLS), n = sh.getLastRow(); if (n < 2) return [];
-  return sh.getRange(2, 1, n - 1, PAST_COLS.length).getValues().map(function (r) { var f = []; try { f = JSON.parse(r[3] || '[]'); } catch (x) {} return { id: String(r[0]), name: String(r[1]), updated: String(r[2]), files: f, scannedAt: String(r[4]), created: String(r[5] || '') }; }); }
+  return sh.getRange(2, 1, n - 1, PAST_COLS.length).getValues().map(function (r) { var f = []; try { f = JSON.parse(r[3] || '[]'); } catch (x) {} return { id: String(r[0]), name: String(r[1]), updated: String(r[2]), files: f, scannedAt: String(r[4]), created: String(r[5] || ''), root: String(r[6] || PAST_FOLDER), year: String(r[7] || '') }; }); }
 function pastFiles_(folder, prefix, out, depth) { var it = folder.getFiles();
   while (it.hasNext() && out.length < 80) { var f = it.next(); out.push({ id: f.getId(), n: (prefix ? prefix + '/' : '') + f.getName(), m: f.getMimeType(), s: f.getSize(), u: f.getLastUpdated().toISOString() }); }
   if (depth < 1) { var sub = folder.getFolders(); while (sub.hasNext() && out.length < 80) { var sf = sub.next(); pastFiles_(sf, (prefix ? prefix + '/' : '') + sf.getName(), out, depth + 1); } }
   return out; }
-// สแกนทีละช่วง (งบ 20 วิ) ต่อจากจุดเดิมครั้งถัดไป · โฟลเดอร์ใหม่/เปลี่ยนชื่อ/แก้ไข/สแกนเกิน 3 วัน (งานอายุ ≤ 180 วัน) = อ่านรายการไฟล์ใหม่
+// โฟลเดอร์ปีของคลัง: PAST_FOLDER + โฟลเดอร์ปี พ.ศ. ข้างกัน (ชื่อ "2570" ฯลฯ ปีเดียวกันหรือใหม่กว่า) + ที่แอดมินเพิ่มเอง (ลิงก์โฟลเดอร์) — อ่านอย่างเดียว
+function yearOf_(name) { var m = String(name || '').match(/(25\\d\\d)/); return m ? m[1] : ''; }
+function pastRoots_() {
+  if (!PAST_FOLDER) return [];
+  var out = [], seen = {}, add = function (fo, how) { var id = fo.getId(); if (seen[id]) return; seen[id] = 1; out.push({ id: id, name: fo.getName(), year: yearOf_(fo.getName()), how: how }); };
+  var base = DriveApp.getFolderById(PAST_FOLDER); add(base, 'base'); var by = +yearOf_(base.getName()) || 0;
+  try { var ps = base.getParents(); if (by && ps.hasNext()) { var it = ps.next().getFolders(); while (it.hasNext()) { var fo = it.next(), y = +(String(fo.getName()).trim().match(/^(?:ปี\\s*)?(25\\d\\d)$/) || [])[1] || 0; if (y >= by) add(fo, 'auto'); } } } catch (x) {}
+  pastExtra_().forEach(function (id) { try { add(DriveApp.getFolderById(id), 'admin'); } catch (x) {} });
+  return out.sort(function (a, b) { return (a.year || '9999').localeCompare(b.year || '9999'); });
+}
+function pastExtra_() { try { return JSON.parse(props_().getProperty('pastExtra') || '[]'); } catch (x) { return []; } }
+function pastRootSet_(add, remove) {
+  var ex = pastExtra_(), m = String(add || '').match(/[-\\w]{20,}/);
+  if (add) { if (!m) return { ok: false, error: 'bad' }; var fo; try { fo = DriveApp.getFolderById(m[0]); fo.getName(); } catch (x) { return { ok: false, error: 'noaccess' }; }
+    if (ex.indexOf(m[0]) < 0 && m[0] !== PAST_FOLDER) ex.push(m[0]); props_().setProperty('pastExtra', JSON.stringify(ex.slice(0, 12))); props_().setProperty('pastRoots', ''); bump_('past'); return { ok: true, id: m[0], name: fo.getName(), year: yearOf_(fo.getName()) }; }
+  if (remove) { props_().setProperty('pastExtra', JSON.stringify(ex.filter(function (x) { return x !== remove; }))); props_().setProperty('pastRoots', ''); bump_('past'); return { ok: true }; }
+  return { ok: false, error: 'bad' };
+}
+// รายการโฟลเดอร์ปีให้หน้าเว็บ (แหล่งอ้างอิง): จำนวนงานต่อปี · ใช้รายชื่อที่จำไว้ตอนสแกน (ไม่เปิด Drive ทุกครั้ง)
+function pastRootsOut_(rows) { var r = []; try { r = JSON.parse(props_().getProperty('pastRoots') || '[]'); } catch (x) {} if (!r.length && PAST_FOLDER) r = [{ id: PAST_FOLDER, name: '', year: '', how: 'base' }];
+  return r.map(function (o) { return { id: o.id, name: o.name, year: o.year, how: o.how, n: rows.filter(function (x) { return x.root === o.id; }).length }; }); }
+// สแกนทีละช่วง (งบ 20 วิ) ต่อจากจุดเดิมครั้งถัดไป (จำทั้งโฟลเดอร์ปีที่ทำอยู่ + ตำแหน่ง) · โฟลเดอร์ใหม่/เปลี่ยนชื่อ/แก้ไข/สแกนเกิน 3 วัน (งานอายุ ≤ 180 วัน) = อ่านรายการไฟล์ใหม่
 function pastScan_(full) {
   if (!PAST_FOLDER) return { ok: false, error: 'nopast' };
   var t0 = Date.now(), sh = tab_('Past', PAST_COLS), rows = pastRows_(), idx = {}; rows.forEach(function (r, i) { idx[r.id] = i; });
-  var p = props_(), tok = full ? '' : (p.getProperty('pastTok') || ''), it = null;
-  if (tok) { try { it = DriveApp.continueFolderIterator(tok); } catch (x) { it = null; } }
-  if (!it) it = DriveApp.getFolderById(PAST_FOLDER).getFolders();
+  var p = props_(), st = null; if (!full) { try { st = JSON.parse(p.getProperty('pastTok') || 'null'); } catch (x) { st = null; } }
+  var roots; if (st && st.roots) roots = st.roots; else { roots = pastRoots_(); p.setProperty('pastRoots', JSON.stringify(roots)); }
+  var ri = st && st.roots ? st.i : 0, it = null;
+  if (st && st.roots && st.tok) { try { it = DriveApp.continueFolderIterator(st.tok); } catch (x) { it = null; } }
   var changed = 0, now = Date.now();
-  while (it.hasNext()) {
-    if (Date.now() - t0 > 20000) { p.setProperty('pastTok', it.getContinuationToken()); if (changed) bump_('past'); return { ok: true, left: true, changed: changed, n: Math.max(0, sh.getLastRow() - 1) }; }
-    var fo = it.next(), id = fo.getId(), up = fo.getLastUpdated().toISOString(), i = idx[id], cr = fo.getDateCreated ? fo.getDateCreated().toISOString() : '';
-    if (i !== undefined && rows[i].updated === up && rows[i].name === fo.getName() && !(now - Date.parse(rows[i].scannedAt || 0) > 3 * 864e5 && now - Date.parse(cr || up) < 180 * 864e5)) continue;
-    var row = [id, fo.getName(), up, JSON.stringify(pastFiles_(fo, '', [], 0)), new Date().toISOString(), cr];
-    if (i !== undefined) sh.getRange(i + 2, 1, 1, PAST_COLS.length).setValues([row]); else { sh.appendRow(row); idx[id] = rows.length; rows.push({ id: id, updated: up, name: fo.getName(), scannedAt: row[4] }); }
-    changed++;
+  for (; ri < roots.length; ri++) {
+    var root = roots[ri]; if (!it) { try { it = DriveApp.getFolderById(root.id).getFolders(); } catch (x) { it = null; continue; } }
+    while (it.hasNext()) {
+      if (Date.now() - t0 > 20000) { p.setProperty('pastTok', JSON.stringify({ roots: roots, i: ri, tok: it.getContinuationToken() })); if (changed) bump_('past'); return { ok: true, left: true, changed: changed, n: Math.max(0, sh.getLastRow() - 1) }; }
+      var fo = it.next(), id = fo.getId(), up = fo.getLastUpdated().toISOString(), i = idx[id], cr = fo.getDateCreated ? fo.getDateCreated().toISOString() : '';
+      if (i !== undefined && rows[i].updated === up && rows[i].name === fo.getName() && rows[i].root === root.id && !(now - Date.parse(rows[i].scannedAt || 0) > 3 * 864e5 && now - Date.parse(cr || up) < 180 * 864e5)) continue;
+      var row = [id, fo.getName(), up, JSON.stringify(pastFiles_(fo, '', [], 0)), new Date().toISOString(), cr, root.id, root.year];
+      if (i !== undefined) { sh.getRange(i + 2, 1, 1, PAST_COLS.length).setValues([row]); rows[i].root = root.id; } else { sh.appendRow(row); idx[id] = rows.length; rows.push({ id: id, updated: up, name: fo.getName(), scannedAt: row[4], root: root.id }); }
+      changed++;
+    }
+    it = null;
   }
   p.setProperty('pastTok', ''); p.setProperty('pastAt', new Date().toISOString()); if (changed) bump_('past');
-  return { ok: true, left: false, changed: changed, n: Math.max(0, sh.getLastRow() - 1) };
+  return { ok: true, left: false, changed: changed, n: Math.max(0, sh.getLastRow() - 1), roots: roots.length };
 }
 // ล็อกเฉพาะการสแกน (ไม่ใช้ล็อกรวมของทีม — สแกนนานหลายนาทีแล้วทีมยังบันทึกงานได้) · ค้างเกิน 6 นาที = ถือว่าหลุด
 function pastLock_() { var l = LockService.getScriptLock(); if (!l.tryLock(3000)) return false; try { var p = props_(), t = +(p.getProperty('pastRun') || 0); if (t && Date.now() - t < 360000) return false; p.setProperty('pastRun', String(Date.now())); return true; } finally { l.releaseLock(); } }

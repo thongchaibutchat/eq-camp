@@ -52,7 +52,8 @@ const env = {
   const D = opt.drive || { folders: {}, files: {} }; let driveReads = 0;
   const iter = (kind, parent, list, pos = 0) => ({ hasNext: () => pos < list.length, next: () => { driveReads++; const id = list[pos++]; return kind === 'f' ? fileObj(id) : folderObj(id); }, getContinuationToken: () => JSON.stringify([kind, parent, pos]) });
   const folderObj = id => { const f = D.folders[id]; if (!f) throw new Error('No item with the given ID could be found'); return { getId: () => id, getName: () => f.name, getLastUpdated: () => new Date(f.updated || '2026-10-08T00:00:00Z'), getDateCreated: () => new Date(f.created || f.updated || '2026-10-01T00:00:00Z'),
-    getFiles: () => iter('f', id, f.files || []), getFolders: () => iter('d', id, f.folders || []) }; };
+    getFiles: () => iter('f', id, f.files || []), getFolders: () => iter('d', id, f.folders || []),
+    getParents: () => iter('d', null, Object.keys(D.folders).filter(k => (D.folders[k].folders || []).includes(id))) }; };
   const fileObj = id => { const f = D.files[id]; if (!f) throw new Error('No item with the given ID could be found'); return { getId: () => id, getName: () => f.name, getMimeType: () => f.mime, getSize: () => f.size || 25000, getLastUpdated: () => new Date(f.updated || '2026-10-08T00:00:00Z'),
     getBlob: () => ({ setContentType() { return this; }, _entries: f.entries || [] }) }; };
   env.DriveApp = { getFolderById: folderObj, getFileById: id => { driveReads++; return fileObj(id); },
