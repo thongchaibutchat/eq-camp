@@ -3,8 +3,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ExternalLink, FileText, FolderOpen, AlertTriangle, CheckCircle2, X, Search as SearchIcon } from 'lucide-react';
 import { hubReady, onArea, IN_CLAUDE, LIVE_WEB, hubMe } from './hub';
-import { readPastCache, loadPast, scanPast, openPast, pastJobs, driveUrl } from './past-data';
-import type { PastJob, PastParse } from '../src/past-import';
+import { readPastCache, loadPast, scanPast, openPast, pastJobs, driveUrl, pastYears, setPastRoot } from './past-data';
+import type { PastJob, PastParse, PastRoot } from '../src/past-import';
 import type { Camp } from '../src/eqcamp-core';
 import { courseLabel } from '../src/eqcamp-core';
 import { normQ } from './Search';
@@ -24,6 +24,7 @@ export default function Past({ onOpen, onConnect, flash, initialQ = '' }: { onOp
   const [q, setQ] = useState(initialQ);
   const [f, setF] = useState<F>('all');
   const [course, setCourse] = useState('');
+  const [year, setYear] = useState('');
   const [busy, setBusy] = useState('');
   const [review, setReview] = useState<{ job: PastJob; p: PastParse } | null>(null);
   const [scan, setScan] = useState<number | null>(null);
@@ -37,9 +38,11 @@ export default function Past({ onOpen, onConnect, flash, initialQ = '' }: { onOp
     try { setCache(await loadPast()); setLoad('ok'); setErr(''); } catch (e: any) { setErr(e?.message || 'โหลดไม่ได้'); setLoad('err'); }
   };
   useEffect(() => { refresh(); return onArea(['past'], refresh); }, []);
-  useEffect(() => setLimit(60), [q, f, course]);
+  useEffect(() => setLimit(60), [q, f, course, year]);
 
-  const jobs = useMemo(() => pastJobs(cache), [cache]);
+  const allJobs = useMemo(() => pastJobs(cache), [cache]);
+  const years = useMemo(() => pastYears(allJobs), [allJobs]);
+  const jobs = useMemo(() => year ? allJobs.filter(j => (j.year || '-') === year) : allJobs, [allJobs, year]);
   const courses = useMemo(() => [...new Set(jobs.map(j => j.courseCode).filter(Boolean))].sort(), [jobs]);
   const toks = useMemo(() => q.trim().split(/\s+/).map(normQ).filter(Boolean), [q]);
   const list = useMemo(() => jobs.filter(j => {
@@ -73,7 +76,7 @@ export default function Past({ onOpen, onConnect, flash, initialQ = '' }: { onOp
         <div>
           <h1 className="text-[22px] font-semibold text-brand-ink">งานเก่า</h1>
           <p className="text-[13.5px] text-sub mt-0.5">
-            {jobs.length ? <>โปรแกรมที่ทีมเคยส่งจริง {jobs.length} งาน{cache.scannedAt ? <> · สแกนโฟลเดอร์ล่าสุด {new Date(cache.scannedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} น.</> : ''} · ไฟล์ต้นฉบับใน Drive ไม่ถูกแก้</> : 'โปรแกรมที่ทีมเคยส่งจริง — เปิดดูไฟล์ หรือดึงโปรแกรมเดิมมาแก้เป็นงานใหม่'}
+            {allJobs.length ? <>โปรแกรมที่ทีมเคยส่งจริง {allJobs.length} งาน{years.filter(y => y.y).length > 1 ? <> (ปี {years.filter(y => y.y).map(y => y.y).sort().join(', ')})</> : null}{cache.scannedAt ? <> · สแกนโฟลเดอร์ล่าสุด {new Date(cache.scannedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} น.</> : ''} · ไฟล์ต้นฉบับใน Drive ไม่ถูกแก้</> : 'โปรแกรมที่ทีมเคยส่งจริง — เปิดดูไฟล์ หรือดึงโปรแกรมเดิมมาแก้เป็นงานใหม่'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -90,11 +93,21 @@ export default function Past({ onOpen, onConnect, flash, initialQ = '' }: { onOp
         </div>
       )}
       {connected && load === 'err' && <div role="alert" className="rounded-xl border border-amber-300 bg-white px-4 py-2.5 text-[13.5px] flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />{err}</div>}
-      {connected && load === 'ok' && !jobs.length && (
+      {connected && load === 'ok' && !allJobs.length && (
         <div className="rounded-xl border border-brand-mist bg-white px-4 py-3 text-[14px]">ยังไม่มีรายการ{me?.role === 'admin' ? ' — กด "สแกนโฟลเดอร์ใหม่" ครั้งแรก (ใช้เวลาราว 1–2 นาที)' : ' — ให้แอดมินสแกนโฟลเดอร์ครั้งแรก'}</div>
       )}
 
-      {jobs.length > 0 && (<>
+      {allJobs.length > 0 && (<>
+        <Sources roots={cache.roots} jobs={allJobs} scannedAt={cache.scannedAt} admin={me?.role === 'admin'} connected={connected} flash={flash} onChanged={refresh} />
+        {years.length > 1 && (
+          <div role="group" aria-label="ปี" className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[13px] text-sub mr-1">ปี</span>
+            {[{ k: '', label: 'ทุกปี', n: allJobs.length }, ...years.map(y => ({ k: y.y || '-', label: y.y ? `พ.ศ. ${y.y}` : 'ไม่ระบุปี', n: y.n }))].map(x => (
+              <button key={x.k || 'all'} onClick={() => setYear(x.k)} aria-pressed={year === x.k}
+                className={`tap px-3 py-1.5 rounded-full border text-[13px] ${year === x.k ? 'bg-brand-navy text-white border-brand-navy' : 'bg-white border-brand-mist'}`}>{x.label} <span className="opacity-70 tabular-nums">{x.n}</span></button>
+            ))}
+          </div>
+        )}
         <PastLibrary total={counts.open} connected={connected} flash={flash} />
         <PastPhotos connected={connected} flash={flash} />
         <div className="flex flex-col sm:flex-row gap-2">
@@ -151,6 +164,72 @@ export default function Past({ onOpen, onConnect, flash, initialQ = '' }: { onOp
 
       {review && <Review r={review} onClose={() => setReview(null)} onUse={() => { onOpen(review.p.camp, review.p); setReview(null); }} />}
     </div>
+  );
+}
+
+/** แหล่งอ้างอิงของคลังงานเก่า: โฟลเดอร์ปีใน Drive ที่ศูนย์กลางสแกน · จำนวนงาน/ไฟล์ต่อปี · สแกนล่าสุด · แอดมินเพิ่มโฟลเดอร์ปีเองได้ */
+function Sources({ roots, jobs, scannedAt, admin, connected, flash, onChanged }: { roots?: PastRoot[]; jobs: PastJob[]; scannedAt: string; admin: boolean; connected: boolean; flash: (t: string, warn?: boolean) => void; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState(false);
+  // ศูนย์กลางรุ่น 16+: ตามโฟลเดอร์ปีจริง · รุ่นเก่า: แยกปีจากวันที่หน้าชื่อโฟลเดอร์ (ไม่มีลิงก์โฟลเดอร์ปี)
+  const rows = useMemo(() => {
+    const stat = (list: PastJob[]) => ({ n: list.length, camp: list.filter(j => j.kind === 'camp').length, corp: list.filter(j => j.kind === 'corp').length,
+      prog: list.filter(j => j.program).length, docx: list.filter(j => j.canOpen).length, quote: list.filter(j => j.quotes.length).length, conf: list.filter(j => j.confirmed).length,
+      from: list.map(j => j.date).filter(Boolean).sort()[0] || '', to: list.map(j => j.date).filter(Boolean).sort().slice(-1)[0] || '' });
+    if (roots && roots.length) return roots.map(r => { const list = jobs.filter(j => (j.root || roots[0].id) === r.id); return { key: r.id, year: r.year, name: r.name, id: r.id, how: r.how, ...stat(list) }; })
+      .sort((a, b) => (b.year || '0').localeCompare(a.year || '0'));
+    return pastYears(jobs).map(({ y }) => ({ key: y || '-', year: y, name: '', id: '', how: 'base' as const, ...stat(jobs.filter(j => (j.year || '') === y)) }));
+  }, [roots, jobs]);
+  const has2570 = rows.some(r => r.year === '2570' && r.n > 0);
+  const fmt = (d: string) => d ? new Date(d + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }) : '';
+  const add = async () => {
+    setBusy(true);
+    try { const r = await setPastRoot({ add: link.trim() }); setLink(''); flash(`เพิ่มโฟลเดอร์ “${r.name || ''}” แล้ว — กด "สแกนโฟลเดอร์ใหม่" เพื่อดึงงานในโฟลเดอร์นี้`); onChanged(); }
+    catch (e: any) { flash(e?.message || 'เพิ่มโฟลเดอร์ไม่สำเร็จ', true); } finally { setBusy(false); }
+  };
+  return (
+    <section aria-labelledby="src-h" className="rounded-xl border border-brand-mist bg-white">
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="tap w-full flex items-center justify-between gap-2 px-4 py-3 text-left">
+        <span><span id="src-h" className="text-[15px] font-semibold text-brand-ink">แหล่งอ้างอิง</span>
+          <span className="block text-[12.5px] text-sub">{rows.filter(r => r.n).map(r => `ปี ${r.year || 'ไม่ระบุ'} ${r.n} งาน`).join(' · ')} · จากโฟลเดอร์งานจริงของทีมใน Google Drive (อ่านอย่างเดียว)</span></span>
+        <span className="text-sub text-[13px] shrink-0">{open ? 'ซ่อน ▲' : 'ดู ▼'}</span>
+      </button>
+      {open && (
+        <div className="px-4 pb-4 space-y-3 text-[13.5px]">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[560px]">
+              <thead><tr className="text-[12.5px] text-sub border-b border-brand-mist">
+                <th scope="col" className="py-1.5 pr-3 font-medium">ปี (โฟลเดอร์)</th><th scope="col" className="py-1.5 pr-3 font-medium tabular-nums">งาน</th>
+                <th scope="col" className="py-1.5 pr-3 font-medium">ค่าย / องค์กร</th><th scope="col" className="py-1.5 pr-3 font-medium">มีโปรแกรม</th>
+                <th scope="col" className="py-1.5 pr-3 font-medium">เปิดมาแก้ได้</th><th scope="col" className="py-1.5 pr-3 font-medium">ใบเสนอราคา</th><th scope="col" className="py-1.5 pr-3 font-medium">ยืนยันแล้ว</th><th scope="col" className="py-1.5 font-medium">ช่วงวันที่งาน</th></tr></thead>
+              <tbody>{rows.map(r => (
+                <tr key={r.key} className="border-b border-brand-mist last:border-0 align-top">
+                  <td className="py-1.5 pr-3">{r.id ? <a href={driveUrl(r.id, true)} target="_blank" rel="noopener" className="text-brand-navy inline-flex items-center gap-1 font-medium">{r.year ? `พ.ศ. ${r.year}` : r.name || 'โฟลเดอร์หลัก'}<ExternalLink className="w-3 h-3" /></a> : <span className="font-medium">{r.year ? `พ.ศ. ${r.year}` : 'ไม่ระบุปี'}</span>}
+                    {r.name && r.name !== r.year && <span className="block text-[12px] text-sub">{r.name}</span>}
+                    {r.how === 'auto' && <span className="block text-[12px] text-sub">พบเองข้างโฟลเดอร์ปีเดิม</span>}{r.how === 'admin' && <span className="block text-[12px] text-sub">แอดมินเพิ่ม</span>}</td>
+                  <td className="py-1.5 pr-3 tabular-nums">{r.n}</td><td className="py-1.5 pr-3 tabular-nums">{r.camp} / {r.corp}</td><td className="py-1.5 pr-3 tabular-nums">{r.prog}</td>
+                  <td className="py-1.5 pr-3 tabular-nums">{r.docx}</td><td className="py-1.5 pr-3 tabular-nums">{r.quote}</td><td className="py-1.5 pr-3 tabular-nums">{r.conf}</td>
+                  <td className="py-1.5 tabular-nums text-[12.5px]">{r.from ? `${fmt(r.from)} – ${fmt(r.to)}` : '—'}</td></tr>))}</tbody>
+            </table>
+          </div>
+          <ul className="text-[12.5px] text-sub list-disc ml-5 space-y-0.5">
+            <li>งานแต่ละปีมาจากโฟลเดอร์งานจริงของทีม เปิดลิงก์ที่ชื่อปีเพื่อดูต้นฉบับใน Drive · ระบบอ่านอย่างเดียว ไม่แก้ไฟล์ต้นฉบับ</li>
+            <li>"เปิดมาแก้ได้" = ค่ายที่มีไฟล์ Word ของโปรแกรม (ใช้เป็นแม่แบบงานใหม่แบบเดียวกับปีก่อน) · งานที่มีแต่ PDF ดูได้อย่างเดียว</li>
+            {scannedAt && <li>สแกนล่าสุด {new Date(scannedAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })} น. · ระบบสแกนเองทุก 6 ชั่วโมง</li>}
+            {!roots && <li>ศูนย์กลางทีมรุ่นนี้สแกนได้โฟลเดอร์เดียว ปีข้างบนแยกจากวันที่หน้าชื่อโฟลเดอร์งาน — อัปเดตศูนย์กลางเป็นรุ่น 16 เพื่อดึงโฟลเดอร์ปี 2570 อัตโนมัติ</li>}
+            {roots && !has2570 && <li>ยังไม่พบโฟลเดอร์ปี 2570 ข้างโฟลเดอร์ปีเดิม{admin ? ' — ถ้าทีมเก็บไว้ที่อื่น วางลิงก์โฟลเดอร์ด้านล่าง' : ' — ให้แอดมินเพิ่มลิงก์โฟลเดอร์'}</li>}
+          </ul>
+          {admin && roots && (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <label className="flex-1"><span className="sr-only">ลิงก์โฟลเดอร์ปีใน Google Drive</span>
+                <input value={link} onChange={e => setLink(e.target.value)} placeholder="วางลิงก์โฟลเดอร์ปีใน Google Drive (เช่น โฟลเดอร์ 2570)" className="w-full px-3 py-2 rounded-xl border border-brand-mist text-[14px]" /></label>
+              <button onClick={add} disabled={!connected || busy || !link.trim()} className="tap px-3.5 py-2 rounded-xl bg-brand-navy text-white text-[13.5px] font-medium disabled:opacity-50">{busy ? 'กำลังตรวจ…' : 'เพิ่มโฟลเดอร์ปี'}</button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

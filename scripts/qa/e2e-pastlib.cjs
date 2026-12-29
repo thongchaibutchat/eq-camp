@@ -88,7 +88,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await A.pg.getByRole('button', { name: /เริ่มงานใหม่/ }).first().click(); await sleep(2500);
   for (let i = 0; i < 2; i++) { await A.pg.getByRole('button', { name: /^ถัดไป:/ }).click(); await sleep(400); }
   t = await body(A.pg);
-  ok('picker: real usage on catalog items', /งานจริงปีนี้ 1 งาน · ล่าสุด 4 ธ\.ค\. 69/.test(t), t.slice(0, 400));
+  ok('picker: real usage on catalog items', /งานจริงของทีม 1 งาน · ล่าสุด 4 ธ\.ค\. 69/.test(t), t.slice(0, 400));
   const hasNew = /จากงานจริงที่ทีมส่งแล้ว \(ยังไม่อยู่ในคลัง\)/.test(t);
   ok('picker: real-only section', hasNew, t.slice(0, 600));
   if (hasNew) {

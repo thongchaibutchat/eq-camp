@@ -163,7 +163,7 @@ export default function ActivityPicker({ camp, plan, set }: { camp: Camp; plan: 
                               {words.length > 0 && <span className="ml-1.5 text-[12px] text-sub">{courseLabel(a.c)}</span>}
                               {inPlan && <span className="ml-1.5 inline-block px-1 rounded bg-brand-mist text-brand-navy text-[11px] font-semibold align-middle">มีในกำหนดการ</span>}
                             </span>
-                            <span className="block text-[12px] text-sub">{(() => { const u = realUseOf(a, idx); return [minText(a.m), u ? `งานจริงปีนี้ ${u.progs} งาน · ล่าสุด ${shortDate(u.last)}` : realText(a), a.a && a.a.length ? `เรียกอีกอย่าง ${a.a.slice(0, 2).join(', ')}` : '', a.d || ''].filter(Boolean).join(' · '); })()}</span>
+                            <span className="block text-[12px] text-sub">{(() => { const u = realUseOf(a, idx); return [minText(a.m), u ? `งานจริงของทีม ${u.progs} งาน · ล่าสุด ${shortDate(u.last)}` : realText(a), a.a && a.a.length ? `เรียกอีกอย่าง ${a.a.slice(0, 2).join(', ')}` : '', a.d || ''].filter(Boolean).join(' · '); })()}</span>
                           </span>
                         </label>
                       </li>);

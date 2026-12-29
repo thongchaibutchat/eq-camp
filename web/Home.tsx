@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Check, ExternalLink, Search, Lock, Monitor, Smartphone, WifiOff, FileText, Receipt, Hotel, ClipboardList } from 'lucide-react';
-import { COURSES, LIB, coursePhotoIds, TEMPLATES, SUBJECTS, Subject } from '../src/eqcamp-core';
+import { COURSES, LIB, coursePhotoIds, TEMPLATES, SUBJECTS, Subject, docCodeFor } from '../src/eqcamp-core';
 import { PHOTO_BASE, TB_URL } from './App';
 import { BRAND } from '../src/brand-data';
 import { splitName } from './DataHub';
@@ -80,7 +80,7 @@ export default function Home({ onStartBrief, onUseCourse, onOpenCourse, installP
                   <img src={`data:image/png;base64,${BRAND.logoB64}`} alt="" className="h-6 sm:h-7 w-auto" />
                   <span className="text-[8px] sm:text-[9px] text-sub">{BRAND.phone.split('/')[0].trim()}</span>
                 </div>
-                <div className="text-right">{mat.code}/2569</div>
+                <div className="text-right">{docCodeFor(mat.code)}</div>
                 <div className="text-center font-semibold text-[11.5px] sm:text-[13px] mt-1">หลักสูตร “{matNm.th}”</div>
                 <div className="text-center font-semibold text-[11.5px] sm:text-[13px]">( {matNm.en} )</div>
                 <div className="font-semibold mt-2">วัตถุประสงค์การเรียนรู้</div>

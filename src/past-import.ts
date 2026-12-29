@@ -204,7 +204,10 @@ const hash = (s: string): string => { let h = 5381; for (let k = 0; k < s.length
 
 /* ===================== คลังงานเก่า: แยกชนิด/วันที่/หลักสูตรจากชื่อโฟลเดอร์ (ไม่เปิดไฟล์) ===================== */
 export interface PastFile { id: string; n: string; m: string; s?: number; u?: string }
-export interface PastFolder { id: string; name: string; updated?: string; files: PastFile[] }
+/** root = โฟลเดอร์ปีใน Drive ที่งานนี้อยู่ · year = ปี พ.ศ. ของโฟลเดอร์นั้น (ศูนย์กลางรุ่น 16 ขึ้นไป) */
+export interface PastFolder { id: string; name: string; updated?: string; files: PastFile[]; root?: string; year?: string }
+/** โฟลเดอร์ปีที่ศูนย์กลางสแกน (แหล่งอ้างอิงของคลังงานเก่า) · how: base = โฟลเดอร์ที่ตั้งไว้ · auto = โฟลเดอร์ปีข้างกันที่หาเอง · admin = แอดมินเพิ่มลิงก์ */
+export interface PastRoot { id: string; name: string; year: string; how: 'base' | 'auto' | 'admin'; n: number }
 export type PastFileKind = 'program' | 'quote' | 'confirm' | 'other';
 export const pastFileKind = (f: PastFile): PastFileKind => {
   const n = f.n || '';
@@ -218,6 +221,7 @@ export const pastFileKind = (f: PastFile): PastFileKind => {
 const isDocx = (f: PastFile) => /\.docx$/i.test(f.n) || /wordprocessingml/.test(f.m);
 export interface PastJob {
   id: string; name: string; date: string; dateLabel: string; kind: 'camp' | 'corp';
+  /** ปี พ.ศ. ของงาน: ตามโฟลเดอร์ปีใน Drive ก่อน ไม่งั้นจากวันที่หน้าชื่อโฟลเดอร์ (YYMMDD) · ว่าง = ไม่ทราบ */ year: string; root: string;
   school: string; courseCode: string; courseName: string; duration: string;
   program?: PastFile; programDocx?: PastFile; /** ไฟล์ Word ทั้งหมดที่อาจเป็นโปรแกรม เรียงจากน่าจะใช่ที่สุด */ docxs: PastFile[]; quotes: PastFile[]; confirms: PastFile[]; others: PastFile[]; files: PastFile[];
   confirmed: boolean; canOpen: boolean; search: string;
@@ -249,9 +253,10 @@ export function classifyPast(f: PastFolder): PastJob {
   const bigDocx = programDocx ? undefined : programs.find(x => isDocx(x) && !!x.s && x.s > PAST_MAX);
   const program = programDocx || programs[0];
   const quotes = kinds.filter(o => o.k === 'quote').map(o => o.x), confirms = kinds.filter(o => o.k === 'confirm').map(o => o.x), others = kinds.filter(o => o.k === 'other').map(o => o.x);
-  const job: PastJob = { id: f.id, name, date, dateLabel, kind, school, courseCode: course?.code || '', courseName: course?.name || '', duration: du,
+  const year = /^25\d\d$/.test(String(f.year || '')) ? String(f.year) : dm && date ? String(2500 + +dm[1]) : '';
+  const job: PastJob = { id: f.id, name, date, dateLabel, kind, year, root: f.root || '', school, courseCode: course?.code || '', courseName: course?.name || '', duration: du,
     program, programDocx, docxs, quotes, confirms, others, files, confirmed: confirms.length > 0, canOpen: kind === 'camp' && !!programDocx, search: '', ...(bigDocx ? { bigDocx } : {}) };
-  job.search = [name, school, course?.name || '', course?.code || '', du, job.confirmed ? 'ยืนยันแล้ว' : '', kind === 'corp' ? 'องค์กร team building' : 'ค่าย', dateLabel, ...files.map(x => x.n)].join(' ');
+  job.search = [name, school, course?.name || '', course?.code || '', du, job.confirmed ? 'ยืนยันแล้ว' : '', kind === 'corp' ? 'องค์กร team building' : 'ค่าย', dateLabel, year ? `ปี ${year} ${year}` : '', ...files.map(x => x.n)].join(' ');
   return job;
 }
 /** งานเก่าของโรงเรียนเดียวกัน (ใช้เตือนตอนอ่านบรีฟ) — เทียบชื่อแบบไม่สนเว้นวรรค/คำนำ "โรงเรียน" */
