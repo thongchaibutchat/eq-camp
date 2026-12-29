@@ -17,12 +17,17 @@ export function pastJobs(c: PastCache = readPastCache()): PastJob[] {
   const jobs = c.folders.map(classifyPast).sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'th'));
   memo = { key, jobs }; return jobs;
 }
+/** แถวที่สแกนก่อนรุ่น 16 ยังไม่มีปี → ใช้ปีของโฟลเดอร์ปีที่งานอยู่ (งานที่ชื่อโฟลเดอร์ไม่มีวันที่จะได้ไม่ตกเป็น "ไม่ระบุปี") */
+export function withRootYears(folders: PastFolder[], roots?: PastRoot[]): PastFolder[] {
+  const y = new Map((roots || []).map(x => [x.id, x.year] as const));
+  return folders.map(f => f.year || !y.get(f.root || '') ? f : { ...f, year: y.get(f.root || '') });
+}
 /** โหลดรายการล่าสุดจากศูนย์กลาง */
 export async function loadPast(): Promise<PastCache> {
   if (!hubReady()) return readPastCache();
   const r = await hubCall<{ ok: boolean; folders: PastFolder[]; scannedAt: string; root: number; roots?: PastRoot[]; error?: string }>('past.list');
   if (!r.ok) throw new HubError(r.error || 'server', r.error === 'op' ? 'ศูนย์กลางทีมยังเป็นรุ่นเก่า — ต้องอัปเดตเป็นรุ่น 11 ก่อนใช้คลังงานเก่า' : 'โหลดคลังงานเก่าไม่ได้');
-  const c: PastCache = { at: new Date().toISOString(), scannedAt: r.scannedAt || '', folders: r.folders || [], ...(r.roots ? { roots: r.roots } : {}) };
+  const c: PastCache = { at: new Date().toISOString(), scannedAt: r.scannedAt || '', folders: withRootYears(r.folders || [], r.roots), ...(r.roots ? { roots: r.roots } : {}) };
   writeCache(c); return c;
 }
 /** สแกนโฟลเดอร์ (เฉพาะแอดมิน) — ทยอยทีละช่วงจนครบ */
