@@ -16,3 +16,11 @@ t('คณิตล้วน = MAT', dc('ค่ายคณิตศาสตร�
 import { classifyPast } from '../../src/past-import';
 t('ปีจากโฟลเดอร์', classifyPast({ id: 'a', name: '690108 ค่ายทะเล โรงเรียนก', files: [], year: '2570' }).year === '2570');
 t('ปีจากวันที่ชื่อโฟลเดอร์', classifyPast({ id: 'b', name: '700115 STEM Camp 2027 โรงเรียนข', files: [] }).year === '2570' && classifyPast({ id: 'c', name: 'ไม่มีวันที่', files: [] }).year === '');
+// แถวที่สแกนก่อนรุ่น 16 (ยังไม่มีปี) ได้ปีจากโฟลเดอร์ปีที่อยู่ — ชื่อโฟลเดอร์ไม่มีวันที่ก็ไม่ตกเป็น "ไม่ระบุปี"
+(globalThis as any).localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+const { withRootYears } = await import('../../web/past-data');
+const wr = withRootYears([{ id: 'x', name: 'งานไม่มีวันที่', files: [], root: 'R69' }, { id: 'y', name: 'z', files: [], root: 'R70', year: '2570' }, { id: 'w', name: 'q', files: [], root: 'ไม่รู้จัก' }],
+  [{ id: 'R69', name: '2569', year: '2569', how: 'base', n: 1 }, { id: 'R70', name: '2570', year: '2570', how: 'auto', n: 1 }]);
+t('ปีจากโฟลเดอร์ปี (แถวเก่า)', classifyPast(wr[0]).year === '2569' && wr[1].year === '2570' && !wr[2].year);
+t('ศูนย์กลางรุ่นเก่า (ไม่มี roots) ไม่เปลี่ยน', withRootYears([{ id: 'a', name: 'b', files: [] }]).length === 1);
+process.exit(process.exitCode || 0); // ศูนย์กลาง (web/hub) ตั้งตัวจับเวลาไว้
