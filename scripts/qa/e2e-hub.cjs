@@ -12,7 +12,7 @@ const URL_ = 'https://script.google.com/macros/s/TEST/exec';
   const b = await chromium.launch(); const out = []; const errs = [];
   const ok = (n, c, extra = '') => out.push(`${c ? 'PASS' : 'FAIL'} ${n}${c ? '' : ' ' + extra}`);
   const mk = async (opt, tag) => {
-    const ctx = await b.newContext({ ...opt, acceptDownloads: true }); const pg = await ctx.newPage();
+    const ctx = await b.newContext({ ...opt, acceptDownloads: true }); const pg = await ctx.newPage(); pg.on('dialog', d => d.accept());
     pg.on('pageerror', e => errs.push(tag + ': ' + e.message)); pg.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errs.push(tag + ': ' + m.text()); });
     await ctx.route(URL_ + '**', async route => { if (net.down && tag === 'A') return route.abort('internetdisconnected'); const r = route.request(); const res = r.method() === 'POST' ? store.handle(JSON.parse(r.postData())) : { ok: true }; return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(res) }); });
     return { ctx, pg };

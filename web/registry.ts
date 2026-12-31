@@ -99,7 +99,8 @@ export function summarize(events: LogEv[]) {
   return { programs: list, files: events.length, pdf: events.filter(e => e.action === 'pdf').length, schools: schools.size, students, value, byMonth, months: Object.keys(byMonth).sort(), byCourse };
 }
 
-const csvEsc = (v: any) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+// ค่าที่ขึ้นต้นด้วย = + - @ → ใส่ ' นำ กัน Excel/Sheets รันเป็นสูตรตอนเปิดไฟล์ (ตัวเลขติดลบปกติไม่โดน)
+export const csvEsc = (v: any) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 export function programsCsv(list: ProgRow[]): string {
   const head = ['สร้างครั้งแรก', 'แก้ล่าสุด', 'รหัสเอกสาร', 'โรงเรียน', 'หลักสูตร', 'ธีมรายวัน', 'กิจกรรมเสริม', 'ระยะเวลา', 'วันที่ค่าย', 'สถานที่', 'จังหวัด', 'นักเรียน', 'ราคา/ท่าน', 'มูลค่า (นักเรียน×ราคา)', 'จำนวนไฟล์', 'PDF', 'ผู้สร้าง'];
   const rows = list.map(p => [p.first.slice(0, 16).replace('T', ' '), p.last.slice(0, 16).replace('T', ' '), p.docCode, p.school, p.course, p.dayThemes, p.addons, p.dur, p.dates, p.venue, p.province, p.students, p.specialPrice, p.students * p.specialPrice, p.files, p.pdf, p.by.join(' / ')]);

@@ -57,7 +57,10 @@ export function parseInvite(text: string): { u: string; k: string } | null {
 export const isInviteHash = (h: string) => /^#\/(join|t)\//.test(h);
 export const inviteHash = () => hubUrl() === HUB_URL && HUB_URL ? `#/t/${hubKey()}` : `#/join/${b64u(JSON.stringify({ u: hubUrl(), k: hubKey() }))}`;
 export function acceptInvite(text: string): boolean {
-  const v = parseInvite(text); if (!v) return false; setHub(v.u, v.k);
+  const v = parseInvite(text); if (!v) return false;
+  // ลิงก์ที่ชี้ไป "ศูนย์กลางอื่น" = งานทั้งหมดในเครื่องจะถูกส่งไปที่นั่น (ส่งงานเดิมเข้าทีมครั้งแรกที่เชื่อม) → ต้องให้คนยืนยันก่อน ห้ามเชื่อมเอง
+  if (HUB_URL && v.u !== HUB_URL && v.u !== hubUrl() && !confirm('ลิงก์นี้ไม่ใช่ศูนย์กลางของทีม EQ Camp\n\nถ้าเข้าร่วม งานและทะเบียนลูกค้าทั้งหมดในเครื่องนี้จะถูกส่งไปที่ศูนย์กลางของคนที่ทำลิงก์\n\nกด "ยกเลิก" ถ้าไม่แน่ใจ')) return false;
+  setHub(v.u, v.k);
   // เปิดจากแอปแชต (LINE ฯลฯ) แล้วกด "เปิดในเบราว์เซอร์" → ลิงก์ที่ส่งต่อยังพารหัสทีมไปด้วย
   try { sessionStorage.setItem('eqcamp.inviteHash', inviteHash()); } catch { /* */ }
   return true;
@@ -102,7 +105,7 @@ async function hubCallOnce<T = any>(op: string, body: Record<string, any>, timeo
   if (!j) {
     // Google ตอบหน้า HTML (คนใช้พร้อมกันเกินโควตา/เซิร์ฟเวอร์สะดุด) → นับเป็น "ไม่ว่าง" ลองใหม่เอง
     if (r.status === 429 || r.status >= 500 || /too many|simultaneous|invoked|try again|ลองอีกครั้ง|ไม่พร้อมใช้งาน|unavailable|Service/i.test(text)) throw new HubError('busy', 'ศูนย์กลางทีมมีคนใช้พร้อมกันมาก — กำลังลองใหม่');
-    throw new HubError('bad', 'ศูนย์กลางทีมตอบกลับผิดรูปแบบ (ตรวจว่า Deploy เป็น Web app แล้ว)');
+    throw new HubError('html', 'ศูนย์กลางทีมตอบกลับผิดรูปแบบ (ตรวจว่า Deploy เป็น Web app แล้ว)');
   }
   if (j.ok === false) {
     const c = j.error || 'server';
@@ -138,7 +141,7 @@ export async function flush() {
       const it = q[0];
       try { const res = await hubCall(it.op, it.body); saveQ(queue().filter(x => x.id !== it.id)); bc?.postMessage({ t: 'changed' }); qEmit(it.op, it.body, res, null); }
       catch (e: any) {
-        if (['net', 'offline', 'timeout', 'blocked', 'off', 'busy'].includes(e?.code)) break;  // ชั่วคราว → ลองใหม่ภายหลัง (ไม่นับเป็นผิด ไม่ทิ้งข้อมูล)
+        if (['net', 'offline', 'timeout', 'blocked', 'off', 'busy', 'html'].includes(e?.code)) break;  // ชั่วคราว → ลองใหม่ภายหลัง (ไม่นับเป็นผิด ไม่ทิ้งข้อมูล)
         if (e?.code === 'revoked' || e?.code === 'key') break;                                  // สิทธิ์ถูกปิด: เก็บคิวไว้ (ไม่ทิ้งงาน) จนกว่าจะได้ลิงก์ใหม่
         if (e?.code === 'conflict') { saveQ(queue().filter(x => x.id !== it.id)); qEmit(it.op, it.body, null, e); continue; }   // มีคนบันทึกฉบับใหม่กว่า → ไม่ทับ แจ้งผู้ใช้เลือกเอง
         it.tries++; const rest = queue().filter(x => x.id !== it.id);
@@ -246,7 +249,7 @@ const OWNER_CODE = '${opt.owner || ''}';   // รหัสเจ้าของ:
 const MEMBERS_SEED = ${JSON.stringify(opt.seed || [])};
 const CONFIG_SEED = ${JSON.stringify(opt.config || {})};   // ค่าตั้งต้นของทีม (แอดมินแก้ได้บนเว็บ)
 const PAST_FOLDER = '${opt.pastFolder || ''}';   // โฟลเดอร์งานที่เคยส่งจริง (เช่น "2569") — อ่านอย่างเดียว ไม่แก้ไฟล์ต้นฉบับ · โฟลเดอร์ปีถัดไปข้างกัน (2570 …) หาให้เอง
-const VERSION = 16;
+const VERSION = 17;
 function nsr_() { return NSR_ID ? SpreadsheetApp.openById(NSR_ID) : SpreadsheetApp.getActiveSpreadsheet(); }
 // สคริปต์เดี่ยว: ติดตั้งตัวจับ "มีคนแก้ชีต" ให้เองครั้งแรก (สคริปต์ผูกชีตใช้ onEdit ธรรมดา)
 function ensureTrigger_() { if (!NSR_ID) return; var p = props_(); if (p.getProperty('trig') === NSR_ID) return;
@@ -365,9 +368,9 @@ function route_(q) {
       }
       case 'log': { var ev = stampEv_(q.ev || {}, q, true); if (!ev.eid) return { ok: false, error: 'bad' };
         var lg = tab_('Log', LOG_COLS); if (seenEid_(lg, ev.eid)) return { ok: true, dup: true };
-        lg.appendRow(LOG_COLS.map(function (c) { return ev[c] === undefined ? '' : String(ev[c]).slice(0, 300); })); bump_('log'); return { ok: true }; }
+        lg.appendRow(LOG_COLS.map(function (c) { return ev[c] === undefined ? '' : cellIn_(String(ev[c]).slice(0, 300), true); })); bump_('log'); return { ok: true }; }
       case 'log.many': { var lg2 = tab_('Log', LOG_COLS), have = {}, n2 = lg2.getLastRow(); if (n2 > 1) lg2.getRange(2, 2, n2 - 1, 1).getValues().forEach(function (r) { have[r[0]] = 1; });
-        var add = (q.events || []).slice(0, 500).filter(function (ev) { return ev && ev.eid && !have[ev.eid]; }).map(function (ev) { ev = stampEv_(ev, q, false); return LOG_COLS.map(function (c) { return ev[c] === undefined ? '' : String(ev[c]).slice(0, 300); }); });
+        var add = (q.events || []).slice(0, 500).filter(function (ev) { return ev && ev.eid && !have[ev.eid]; }).map(function (ev) { ev = stampEv_(ev, q, false); return LOG_COLS.map(function (c) { return ev[c] === undefined ? '' : cellIn_(String(ev[c]).slice(0, 300), true); }); });
         if (add.length) { lg2.getRange(lg2.getLastRow() + 1, 1, add.length, LOG_COLS.length).setValues(add); bump_('log'); } return { ok: true, added: add.length }; }
       case 'job.put': return putJob_(q.job || {}, q.base, q.dev, q.by, q);
       case 'job.del': return delJob_(q.id, q);
@@ -376,7 +379,7 @@ function route_(q) {
         var ssh = tab_('Status', ST_COLS), sn = ssh.getLastRow(), sids = sn > 1 ? ssh.getRange(2, 1, sn - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
         st.at = new Date().toISOString(); st.by = q.by || ''; st.dev = q.dev || '';
         audit_(q, 'สถานะการขาย', String(st.title || st.sheetId), String(st.status) + (st.reason ? ' · ' + st.reason : ''));
-        var srow = ST_COLS.map(function (c) { return st[c] === undefined || st[c] === null ? '' : String(st[c]).slice(0, 500); });
+        var srow = ST_COLS.map(function (c) { return st[c] === undefined || st[c] === null ? '' : cellIn_(String(st[c]).slice(0, 500), true); });
         var si = sids.indexOf(String(st.sheetId)); if (si >= 0) ssh.getRange(si + 2, 1, 1, srow.length).setValues([srow]); else ssh.appendRow(srow);
         tab_('StatusLog', ST_COLS).appendRow(srow); bump_('st'); return { ok: true, at: st.at }; }
     }
@@ -500,11 +503,14 @@ function keyFail_(req, who) { try { var c = CacheService.getScriptCache(), k = '
 // จำกัดความถี่ต่อคน/เครื่อง (กันสคริปต์ยิงถล่ม): เขียน ≤ 40/นาที · อ่าน ≤ 150/นาที
 var WRITE_OPS = { 'config.set': 1, 'nsr.create': 1, 'nsr.edit': 1, 'log': 1, 'log.many': 1, 'job.put': 1, 'job.del': 1, 'status.set': 1, 'members.save': 1, 'members.key': 1, 'legacy.set': 1, 'job.restore': 1, 'admin.claim': 1, 'nsr.migrateOT': 1 };
 function rate_(who, req) { try { var c = CacheService.getScriptCache(), w = WRITE_OPS[req.op] ? 'w' : 'r', k = 'rl:' + w + ':' + who.id + ':' + req.dev + ':' + Math.floor(Date.now() / 60000), n = Number(c.get(k) || 0) + 1;
-  c.put(k, String(n), 120); return n <= (w === 'w' ? 40 : 150); } catch (x) { return true; } }
+  c.put(k, String(n), 120); if (n > (w === 'w' ? 40 : 150)) return false;
+  // รหัสเครื่อง (dev) มาจากฝั่งผู้เรียก เปลี่ยนไปเรื่อย ๆ ได้ → นับรวมต่อคนอีกชั้น (ลิงก์รวม = หลายคนใช้ร่วมกัน เพดานสูงกว่า)
+  var k2 = 'rp:' + w + ':' + who.id + ':' + Math.floor(Date.now() / 60000), n2 = Number(c.get(k2) || 0) + 1; c.put(k2, String(n2), 120);
+  return n2 <= (w === 'w' ? 40 : 150) * (who.shared ? 10 : 4); } catch (x) { return true; } }
 // ── บันทึกการใช้งาน (ใคร · อีเมล · เครื่อง · ทำอะไร · กับอะไร) — แอดมินเท่านั้นที่อ่านได้ ──
 var AUDIT_COLS = ['ts', 'who', 'email', 'role', 'device', 'dev', 'action', 'target', 'detail'];
 function audit_(q, action, target, detail) { try { var w = q.who || {}, sh = tab_('Audit', AUDIT_COLS);
-  sh.appendRow([new Date().toISOString(), String(w.nick || q.by || ''), String(w.email || ''), String(w.role || ''), String(q.dl || ''), String(q.dev || ''), action, String(target || '').slice(0, 200), String(detail || '').slice(0, 4000)]);
+  sh.appendRow([new Date().toISOString(), String(w.nick || q.by || ''), String(w.email || ''), String(w.role || ''), String(q.dl || ''), String(q.dev || ''), action, String(target || '').slice(0, 200), String(detail || '').slice(0, 4000)].map(function (v) { return cellIn_(v, true); }));
   var n = sh.getLastRow(); if (n > 6000) sh.deleteRows(2, 1000); } catch (x) {} }
 function audit_list_(q) { var sh = tab_('Audit', AUDIT_COLS), n = sh.getLastRow() - 1, k = Math.min(Math.max(Number(q.limit) || 300, 1), 1000); if (n < 1) return { ok: true, rows: [] };
   var v = sh.getRange(Math.max(2, n + 2 - k), 1, Math.min(k, n), AUDIT_COLS.length).getValues().reverse();
@@ -573,8 +579,8 @@ function putJob_(j, base, dev, by, q) {
   var at = ids.indexOf(j.id) + 1, now = new Date().toISOString();
   if (at > 1 && base) { var cur = sh.getRange(at, 2).getValue(); cur = cur instanceof Date ? cur.toISOString() : String(cur); var cdev = sh.getRange(at, 12).getValue();
     if (cur > base && cdev !== dev) return { ok: false, error: 'conflict', savedAt: cur, by: sh.getRange(at, 11).getValue() }; }
-  var s = JSON.stringify(j.snap), parts = []; for (var i = 0; i < s.length; i += 45000) parts.push(s.slice(i, i + 45000));
-  var row = [j.id, now, j.name || '', j.course || '', j.school || '', j.dates || '', j.duration || '', j.docCode || '', Number(j.files) || 0, j.lastFileAt || '', by || '', dev || '', false, s.length].concat(parts);
+  var s = JSON.stringify(j.snap), parts = []; for (var i = 0; i < s.length; i += 45000) parts.push("'" + s.slice(i, i + 45000));   // ' นำเสมอ = เก็บเป็นข้อความล้วน (ท่อนที่บังเอิญขึ้นต้นด้วย = + ' หรือเป็นตัวเลข เคยถูกชีตแปลง → เปิดงานไม่ได้)
+  var row = [j.id, now, j.name || '', j.course || '', j.school || '', j.dates || '', j.duration || '', j.docCode || '', Number(j.files) || 0, j.lastFileAt || '', by || '', dev || '', false, s.length].map(function (v) { return cellIn_(typeof v === 'string' ? v.slice(0, 500) : v, true); }).concat(parts);
   if (at > 1) { hist_(sh, at, q, 'ก่อนบันทึกทับ'); sh.getRange(at, 1, 1, Math.max(sh.getLastColumn(), row.length)).clearContent(); sh.getRange(at, 1, 1, row.length).setValues([row]); }
   else sh.appendRow(row);
   if (typeof j.done === 'boolean' && setJobState_(j.id, j.done, by)) audit_(q || {}, j.done ? 'ทำงานเสร็จ' : 'งานกลับเป็นกำลังทำ', String(j.name || ''), j.id);
@@ -584,9 +590,11 @@ function delJob_(id, q) { var sh = tab_('Jobs', JOB_COLS), ids = sh.getRange(1, 
   if (at > 1) { hist_(sh, at, q, 'ก่อนลบ'); sh.getRange(at, 13).setValue(true); sh.getRange(at, 2).setValue(new Date().toISOString()); bump_('job'); audit_(q || {}, 'ลบงาน', String(sh.getRange(at, 3).getValue()), id); } return { ok: true }; }
 // ── ประวัติงาน: เก็บฉบับเดิมทุกครั้งก่อนบันทึกทับ/ลบ → แอดมินกู้คืนได้ (ไม่มีงานหายถาวรจากหน้าเว็บ) ──
 var HIST_HEAD = ['ts', 'why', 'who', 'dev'];
+// คัดลอกค่าจากชีตกลับลงชีต: ข้อความต้องใส่ ' นำอีกครั้ง ไม่งั้นค่าที่ขึ้นต้นด้วย = กลายเป็นสูตร
+function asText_(row) { return row.map(function (v) { return typeof v === 'string' && v !== '' ? "'" + v : v; }); }
 function hist_(sh, at, q, why) { try { var n = Math.max(sh.getLastColumn(), JOB_COLS.length), row = sh.getRange(at, 1, 1, n).getValues()[0].map(function (v) { return v instanceof Date ? v.toISOString() : v; });
   while (row.length && row[row.length - 1] === '') row.pop();
-  var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)); h.appendRow([new Date().toISOString(), why, String((q && q.who && q.who.nick) || (q && q.by) || ''), String((q && q.dev) || '')].concat(row));
+  var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)); h.appendRow([new Date().toISOString(), why, String((q && q.who && q.who.nick) || (q && q.by) || ''), String((q && q.dev) || '')].concat(asText_(row)));
   var m = h.getLastRow(); if (m > 3000) h.deleteRows(2, 500); } catch (x) {} }
 function histRows_(id) { var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)), n = h.getLastRow(); if (n < 2) return [];
   var w = Math.max(h.getLastColumn(), HIST_HEAD.length + JOB_COLS.length), v = h.getRange(2, 1, n - 1, w).getValues(), out = [];
@@ -604,9 +612,9 @@ function restore_(q) {
     if (at < 2 && !row) return { ok: false, error: 'missing' };
     if (at > 1) hist_(sh, at, q, 'ก่อนกู้คืน');
     var now = new Date().toISOString();
-    if (row) { row[1] = now; row[12] = false; if (at > 1) { sh.getRange(at, 1, 1, Math.max(sh.getLastColumn(), row.length)).clearContent(); sh.getRange(at, 1, 1, row.length).setValues([row]); } else sh.appendRow(row); }
+    if (row) { row[1] = now; row[12] = false; row = asText_(row.map(function (v) { return v instanceof Date ? v.toISOString() : v; })); if (at > 1) { sh.getRange(at, 1, 1, Math.max(sh.getLastColumn(), row.length)).clearContent(); sh.getRange(at, 1, 1, row.length).setValues([row]); } else sh.appendRow(row); }
     else { sh.getRange(at, 13).setValue(false); sh.getRange(at, 2).setValue(now); }
-    bump_('job'); audit_(q, 'กู้คืนงาน', String(row ? row[2] : sh.getRange(at, 3).getValue()), q.at ? 'ฉบับ ' + q.at : 'ยกเลิกการลบ');
+    bump_('job'); audit_(q, 'กู้คืนงาน', String(row ? row[2] : sh.getRange(at, 3).getValue()).replace(/^'/, ''), q.at ? 'ฉบับ ' + q.at : 'ยกเลิกการลบ');
     return { ok: true, savedAt: now };
   } finally { lock.releaseLock(); }
 }

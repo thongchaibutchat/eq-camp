@@ -140,7 +140,7 @@ export const shortDate = (iso: string) => { const m = String(iso || '').match(/^
 
 /** ส่งออกให้ทีมตรวจ (Excel) — กิจกรรมจากงานจริงทุกหลักสูตร + สถานะในคลังเว็บ */
 export function pastActsCsv(idx: PastIndex): string {
-  const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const q = (s: unknown) => { const t = String(s ?? ''); return `"${(/^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t) ? "'" + t : t).replace(/"/g, '""')}"`; };   // กันฝังสูตรในไฟล์ CSV
   const head = ['หลักสูตร', 'รหัส', 'กิจกรรม (ชื่อในโปรแกรมจริง)', 'จำนวนงานที่ใช้', 'ใช้ล่าสุด', 'นาที (มัธยฐาน)', 'วันที่ในค่าย', 'อยู่ในคลังเว็บ', 'ชื่อในคลังเว็บ', 'ตัวอย่างโรงเรียน'];
   const rows = idx.acts.filter(a => !a.summary).map(a => [courseName(a.c), a.c, a.n, a.progs, shortDate(a.last), a.min || '', a.days.join(','), a.cat ? 'มีแล้ว' : 'ยังไม่มี', a.cat?.n || '', a.schools.join(' / ')]);
   return '﻿' + [head, ...rows].map(r => r.map(q).join(',')).join('\r\n');
