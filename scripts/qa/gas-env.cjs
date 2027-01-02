@@ -26,11 +26,12 @@ function SS(id, name) { const ss = { _sheets: [], getId: () => id, getName: () =
   getSheets: () => ss._sheets, getSheetByName: n => ss._sheets.find(s => s.getName() === n) || null,
   insertSheet: (n, idx) => { const s = Sheet(ss, n); ss._sheets.splice(idx == null ? ss._sheets.length : idx, 0, s); return s; }, deleteSheet: s => { ss._sheets = ss._sheets.filter(x => x !== s); } };
   ss._sheets.push(Sheet(ss, 'Sheet1')); return ss; }
-const NSR = SS('NSRID', 'NSR'); NSR._sheets[0] = Sheet(NSR, 'ตารางคำนวนต้นทุนยอดขาย NSR');
-const t1 = NSR.insertSheet('stem@ทดสอบ'); t1.getRange(1, 1, 3, 5).setValues([['x', 'ชื่องานที่จัด', '', '', ''], ['รายละเอียดงาน', 'STEM', 'โคราช', 80, 6], ['', '', '', '', '']]);
-const files = { NSRID: NSR }; let created = 0;
+// opt.from = ศูนย์กลางจำลองตัวเดิม → โค้ดรุ่นใหม่ทำงานต่อบนชีต/Properties/แคช/ตัวตั้งเวลาชุดเดียวกัน (ซ้อมเปลี่ยนรุ่น)
+const F = opt.from; const NSR = F ? F.NSR : SS('NSRID', 'NSR'); if (!F) NSR._sheets[0] = Sheet(NSR, 'ตารางคำนวนต้นทุนยอดขาย NSR');
+const t1 = F ? F.t1 : NSR.insertSheet('stem@ทดสอบ'); if (!F) t1.getRange(1, 1, 3, 5).setValues([['x', 'ชื่องานที่จัด', '', '', ''], ['รายละเอียดงาน', 'STEM', 'โคราช', 80, 6], ['', '', '', '', '']]);
+const files = F ? F.files : { NSRID: NSR }; let created = F ? F.created() : 0;
 const NID = (code.match(/const NSR_ID = '([^']*)'/) || [])[1]; if (NID) files[NID] = NSR;
-const props = {}; const triggers = []; const cache = {}; let lockFree = true, opens = 0;
+const props = F ? F.props : {}; const triggers = F ? F.triggers : []; const cache = F ? F.cache : {}; let lockFree = true, opens = 0;
 const env = {
   SpreadsheetApp: { getActiveSpreadsheet: () => { opens++; return NSR; }, openById: id => { if (!files[id]) throw new Error('nf'); if (files[id] === NSR) opens++; return files[id]; }, create: n => { const id = 'HUB' + (++created); files[id] = SS(id, n); return files[id]; } },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, getProperties: () => ({ ...props }) }) },

@@ -1,0 +1,42 @@
+// ซ้อมเปลี่ยนรุ่นศูนย์กลาง 17 → 18 → ย้อน 17 → 18 บนข้อมูลชุดเดียวกัน (โค้ดจริงในเครื่องจำลอง ข้อมูลสมมติ)
+// วิธีวางเหมือนที่ทำจริง: คงบรรทัดเหนือ const VERSION (รหัส/สมาชิก) แล้วแทนส่วนที่เหลือด้วย docs/hub/hub-vNN-body.gs
+// รัน: node scripts/qa/gas-upgrade-test.cjs <โค้ดเต็มรุ่น 18 ที่สร้างด้วย hub-code.ts พร้อมรหัสเจ้าของ>
+const fs = require('fs'), path = require('path'); const { makeHub } = require('./gas-env.cjs');
+const full18 = fs.readFileSync(process.argv[2], 'utf8'), dir = path.join(__dirname, '../../docs/hub');
+const B17 = fs.readFileSync(dir + '/hub-v17-body.gs', 'utf8'), B18 = fs.readFileSync(dir + '/hub-v18-body.gs', 'utf8');
+let fail = 0, n = 0; const ok = (t, c, x = '') => { n++; console.log((c ? 'PASS ' : 'FAIL ') + t + (c ? '' : ' ' + x)); if (!c) fail++; };
+const head = full18.slice(0, full18.indexOf('\nconst VERSION = ') + 1);
+const paste = (cur, body) => cur.slice(0, cur.indexOf('\nconst VERSION = ') + 1) + body;
+const c17 = head + B17, c18 = paste(c17, B18);
+ok('ไฟล์รุ่น 18 ในคู่มือตรงกับโค้ดใน web/hub.ts', c18.trimEnd() === full18.trimEnd());
+ok('วางแล้วบรรทัดรหัส/สมาชิกไม่เปลี่ยน', c18.startsWith(head) && /const OWNER_CODE = '[^']+'/.test(head));
+ok('ไฟล์ที่เผยแพร่ไม่มีรหัส/อีเมล/รหัสโฟลเดอร์', [B17, B18].every(b => !/const (TEAM_KEY|OWNER_CODE|MEMBERS_SEED|CONFIG_SEED|PAST_FOLDER|NSR_ID) =/.test(b) && !/[\w.]+@[\w-]+\.\w+/.test(b)));
+ok('ย้อนไฟล์แล้วได้รุ่น 17 เดิมทุกตัวอักษร', paste(c18, B17) === c17);
+const TEAM = head.match(/const TEAM_KEY = '([^']+)'/)[1], OWN = head.match(/const OWNER_CODE = '([^']+)'/)[1];
+let H = makeHub(c17); const as = (key, dev) => (op, b = {}) => H.handle({ ...b, op, key, dev, dl: 'Windows · Chrome' });
+const ver = () => JSON.parse(H.fn.doGet().s).version;
+ok('เริ่มที่รุ่น 17', ver() === 17);
+const SH = as(TEAM, 'd-s'); const ak = SH('admin.claim', { owner: OWN }).key, ADM = as(ak, 'd-a'), tk = ADM('members.key', { id: 'tata' }).key, T = as(tk, 'd-t');
+const job = (id, x, done) => ({ job: { id, name: 'งาน ' + id, school: 'โรงเรียนสมมติ ' + id, snap: { camp: { school: 'โรงเรียนสมมติ ' + id, x } }, done } });
+const write = (by, tag) => { const r = [by('job.put', job('J' + tag, 1, true)), by('job.put', job('J' + tag, 2, true)), by('log', { ev: { eid: 'e' + tag, ts: '2027-01-02T00:00:00Z', school: 'โรงเรียนสมมติ' } }), by('status.set', { st: { sheetId: 101, status: 'won', note: tag } })];
+  const c = by('nsr.create', { title: 'สมมติ@' + tag, rows: [['ชื่อ', 5], ['=SUM(B1:B1)', '']] }); r.push(c, by('nsr.edit', { title: 'สมมติ@' + tag, edits: [{ r: 1, c: 2, v: 7, was: '5' }] }));
+  ok(`รุ่น ${ver()}: บันทึกงาน/ทะเบียน/สถานะ/NSR`, r.every(x => x.ok), JSON.stringify(r)); };
+const view = () => { const j = T('jobs').jobs.map(x => [x.id, x.name, x.school, x.done, x.doneBy, x.at]).sort(), g = j.map(x => T('job.get', { id: x[0] }).job.snap);
+  return JSON.stringify({ j, g, e: T('events').events, s: T('status.list'), m: ADM('members.list').members.map(m => [m.id, m.nick, m.email, m.role, m.active, m.hasKey]), leg: ADM('members.list').legacy, cfg: T('config.get').config, v: j.map(x => (ADM('job.versions', { id: x[0] }).versions || []).length), nsr: H.NSR.getSheets().map(s => [s.getName(), s._g]) }); };
+const tags = []; const step = tag => { write(T, tag); tags.push(tag); };
+const swap = (code, v) => { const before = view(), files = Object.keys(H.files).length, trg = H.triggers.length; H = makeHub(code, { from: H }); ok('เปลี่ยนเป็นรุ่น ' + v, ver() === v);
+  const after = view(); ok(`  ข้อมูลทั้งหมดเท่าเดิม (งาน ${tags.length}, สมาชิก, ตั้งค่า, ประวัติฉบับ, NSR)`, after === before, after.slice(0, 200));
+  ok('  ลิงก์ส่วนตัวเดิมยังใช้ได้ ชื่อถูกคน', T('rev').ok && T('rev').me.nick === 'ตาต้า' && ADM('rev').me.role === 'admin');
+  ok('  ไม่สร้างสเปรดชีตหรือตัวตั้งเวลาซ้ำ', Object.keys(H.files).length === files && H.triggers.length === trg); };
+step('A'); swap(c18, 18); step('B');
+ok('  กู้งานที่บันทึกในรุ่น 17 ได้ในรุ่น 18', (() => { const v = ADM('job.versions', { id: 'JA' }).versions; return ADM('job.restore', { id: 'JA', at: v[0].at }).ok && T('job.get', { id: 'JA' }).job.snap.camp.x === 1; })());
+const hubForm = () => Object.values(H.files).filter(f => f !== H.NSR).flatMap(f => f.getSheets()).reduce((a, s) => a + (s._formulas || 0), 0);
+const rows = () => Object.values(H.files).filter(f => f !== H.NSR).map(f => f.getSheetByName('Audit')).filter(Boolean)[0].getLastRow();
+const attack = () => { const f0 = hubForm(), r0 = rows(), t = ver() + Math.random(); H.handle({ op: 'job.put', key: TEAM, dev: '=1+1', by: '=2+2', ...job('JX', t, true) }); H.handle({ op: 'job.put', key: TEAM, dev: '=1+1', by: '=2+2', ...job('JX', t + 1, true) });
+  const f = hubForm() - f0; for (let i = 0; i < 200; i++) H.handle({ op: 'rev', key: 'eq-wrong' + t + i, dev: 'x' + t + i }); return { f, a: rows() - r0 }; };
+const a18 = attack(); ok('รุ่น 18 ปิดสองช่อง (สูตร 0 · ประวัติเพิ่มไม่เกิน 20)', a18.f === 0 && a18.a <= 20, JSON.stringify(a18)); tags.push('X');
+ok('  ตัวตั้งเวลา/ตัวจับแก้ชีตรันได้', (() => { H.fn.warmCache(); const r = T('rev').rev; const d = Date.now(); while (Date.now() <= d + 2); H.fn.onEdit({ range: H.t1.getRange(1, 1) && { getSheet: () => H.t1 } }); return T('rev').rev !== r; })());
+swap(c17, 17); step('C');
+const a17 = attack(); ok('หลังย้อน สองช่องกลับมาเปิด (ข้อทดสอบจับได้จริง)', a17.f > 0 && a17.a > 100, JSON.stringify(a17));
+swap(c18, 18); step('D');
+console.log(fail ? `${fail}/${n} FAIL` : `upgrade: all pass ${n}/${n}`); process.exit(fail ? 1 : 0);
