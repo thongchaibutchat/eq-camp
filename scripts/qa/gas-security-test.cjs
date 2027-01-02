@@ -108,4 +108,19 @@ ok('injected text kept as plain text', F5('events').events.find(e => e.eid === '
 // 13) เปลี่ยนรหัสเครื่องไปเรื่อย ๆ ไม่ช่วยหลบเพดานความถี่
 let passed = 0; for (let i = 0; i < 260; i++) if (as(k2.key, 'rot-' + i)('log', { ev: { eid: 'rot' + i } }).ok) passed++;
 ok('rate limit holds when device id rotates (' + passed + ')', passed <= 160);
+// 14) ช่องที่มาจากผู้เรียกและเคยหลุดการกัน: รหัสเครื่อง/รหัสงาน/ชื่อของลิงก์รวม ในแท็บ JobState และ JobHist
+ADM('legacy.set', { on: true });
+{ const SH = (op, x = {}) => H.handle({ op, key: TEAM, dev: '=1+1', dl: '=2+2', by: '=3+3', ...x });
+  const id = '=HYPERLINK("https://evil.example")';
+  const a1 = SH('job.put', { job: { id, name: 'x', snap: { a: 1 }, done: true } }), a2 = SH('job.put', { job: { id, name: 'y', snap: { a: 2 } } });
+  const bad = Object.values(H.files).filter(f => f !== H.NSR).flatMap(f => f.getSheets()).filter(sh => sh._formulas).map(sh => sh.getName());
+  ok('no formula via device id / job id / shared-link name', a1.ok && a2.ok && !bad.length, JSON.stringify([a1, a2, bad]));
+  const j = (SH('jobs').jobs || []).find(x => x.id === id); ok('job with odd id still readable + done', !!j && j.done === true && /^=3\+3/.test(j.doneBy), JSON.stringify(j)); }
+ADM('legacy.set', { on: false });
+// 15) ไม่มีรหัส/มีรหัสแต่สุ่มรหัสเครื่องรัว ๆ → ประวัติการใช้งานจริงต้องไม่ถูกดันทิ้ง
+{ const rows = () => Object.values(H.files).filter(f => f !== H.NSR).map(f => f.getSheetByName('Audit')).filter(Boolean)[0].getLastRow();
+  const n0 = rows(); for (let i = 0; i < 300; i++) as('eq-wrongkey' + (10000 + i), 'flood-' + i)('rev'); const n1 = rows();
+  ok('anonymous flood adds at most 20 audit rows (' + (n1 - n0) + ')', n1 - n0 <= 20);
+  for (let i = 0; i < 300; i++) as(k2.key, 'newdev-' + i)('rev'); const n2 = rows();
+  ok('member rotating device id adds at most 40 audit rows (' + (n2 - n1) + ')', n2 - n1 <= 40); }
 console.log(fail ? `${fail} FAIL` : 'security: all pass'); process.exit(fail ? 1 : 0);

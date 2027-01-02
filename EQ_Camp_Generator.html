@@ -482,7 +482,7 @@ const OWNER_CODE = '${r.owner||""}';   // \u0E23\u0E2B\u0E31\u0E2A\u0E40\u0E08\u
 const MEMBERS_SEED = ${JSON.stringify(r.seed||[])};
 const CONFIG_SEED = ${JSON.stringify(r.config||{})};   // \u0E04\u0E48\u0E32\u0E15\u0E31\u0E49\u0E07\u0E15\u0E49\u0E19\u0E02\u0E2D\u0E07\u0E17\u0E35\u0E21 (\u0E41\u0E2D\u0E14\u0E21\u0E34\u0E19\u0E41\u0E01\u0E49\u0E44\u0E14\u0E49\u0E1A\u0E19\u0E40\u0E27\u0E47\u0E1A)
 const PAST_FOLDER = '${r.pastFolder||""}';   // \u0E42\u0E1F\u0E25\u0E40\u0E14\u0E2D\u0E23\u0E4C\u0E07\u0E32\u0E19\u0E17\u0E35\u0E48\u0E40\u0E04\u0E22\u0E2A\u0E48\u0E07\u0E08\u0E23\u0E34\u0E07 (\u0E40\u0E0A\u0E48\u0E19 "2569") \u2014 \u0E2D\u0E48\u0E32\u0E19\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E40\u0E14\u0E35\u0E22\u0E27 \u0E44\u0E21\u0E48\u0E41\u0E01\u0E49\u0E44\u0E1F\u0E25\u0E4C\u0E15\u0E49\u0E19\u0E09\u0E1A\u0E31\u0E1A \xB7 \u0E42\u0E1F\u0E25\u0E40\u0E14\u0E2D\u0E23\u0E4C\u0E1B\u0E35\u0E16\u0E31\u0E14\u0E44\u0E1B\u0E02\u0E49\u0E32\u0E07\u0E01\u0E31\u0E19 (2570 \u2026) \u0E2B\u0E32\u0E43\u0E2B\u0E49\u0E40\u0E2D\u0E07
-const VERSION = 17;
+const VERSION = 18;
 function nsr_() { return NSR_ID ? SpreadsheetApp.openById(NSR_ID) : SpreadsheetApp.getActiveSpreadsheet(); }
 // \u0E2A\u0E04\u0E23\u0E34\u0E1B\u0E15\u0E4C\u0E40\u0E14\u0E35\u0E48\u0E22\u0E27: \u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07\u0E15\u0E31\u0E27\u0E08\u0E31\u0E1A "\u0E21\u0E35\u0E04\u0E19\u0E41\u0E01\u0E49\u0E0A\u0E35\u0E15" \u0E43\u0E2B\u0E49\u0E40\u0E2D\u0E07\u0E04\u0E23\u0E31\u0E49\u0E07\u0E41\u0E23\u0E01 (\u0E2A\u0E04\u0E23\u0E34\u0E1B\u0E15\u0E4C\u0E1C\u0E39\u0E01\u0E0A\u0E35\u0E15\u0E43\u0E0A\u0E49 onEdit \u0E18\u0E23\u0E23\u0E21\u0E14\u0E32)
 function ensureTrigger_() { if (!NSR_ID) return; var p = props_(); if (p.getProperty('trig') === NSR_ID) return;
@@ -724,6 +724,7 @@ function seen_(who, req) {
   if (!req.dev) return; var c = CacheService.getScriptCache(), ck = 'sd:' + who.id + ':' + req.dev;
   try { if (c.get(ck)) return; } catch (x) {}
   var all = devs_(), mine = all[who.id] || {}, now = new Date().toISOString(), isNew = !mine[req.dev];
+  if (isNew && !few_('nd:' + who.id, who.shared ? 60 : 20)) return;   // \u0E23\u0E2B\u0E31\u0E2A\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E21\u0E32\u0E08\u0E32\u0E01\u0E1C\u0E39\u0E49\u0E40\u0E23\u0E35\u0E22\u0E01 \u2192 \u0E2A\u0E38\u0E48\u0E21\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E23\u0E31\u0E27 \u0E46 \u0E44\u0E21\u0E48\u0E43\u0E2B\u0E49\u0E14\u0E31\u0E19\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E08\u0E23\u0E34\u0E07\u0E2B\u0E25\u0E38\u0E14/\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E17\u0E48\u0E27\u0E21
   mine[req.dev] = { l: req.dl || (mine[req.dev] && mine[req.dev].l) || '', f: (mine[req.dev] && mine[req.dev].f) || now, s: now };
   var ks = Object.keys(mine).sort(function (a, b) { return mine[a].s < mine[b].s ? 1 : -1; }); ks.slice(8).forEach(function (k) { delete mine[k]; });
   all[who.id] = mine; var j = JSON.stringify(all); if (j.length < 8500) { props_().setProperty('devices', j); try { c.put('devs', j, 21600); } catch (x) {} }
@@ -731,7 +732,9 @@ function seen_(who, req) {
   if (isNew) audit_(req, '\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E43\u0E2B\u0E21\u0E48', who.nick, req.dl || req.dev);
 }
 // \u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E34\u0E14/\u0E16\u0E39\u0E01\u0E1B\u0E34\u0E14: \u0E19\u0E31\u0E1A\u0E43\u0E19\u0E41\u0E04\u0E0A \xB7 \u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E25\u0E07\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E44\u0E21\u0E48\u0E40\u0E01\u0E34\u0E19 1 \u0E04\u0E23\u0E31\u0E49\u0E07/10 \u0E19\u0E32\u0E17\u0E35/\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07 (\u0E01\u0E31\u0E19\u0E16\u0E39\u0E01\u0E22\u0E34\u0E07\u0E08\u0E19\u0E0A\u0E35\u0E15\u0E40\u0E15\u0E47\u0E21)
-function keyFail_(req, who) { try { var c = CacheService.getScriptCache(), k = 'kf:' + String(req.dev || 'x').slice(0, 40); if (c.get(k)) return; c.put(k, '1', 600);
+// \u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E28\u0E39\u0E19\u0E22\u0E4C\u0E01\u0E25\u0E32\u0E07\u0E40\u0E1B\u0E34\u0E14\u0E40\u0E1C\u0E22\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E40\u0E27\u0E47\u0E1A: \u0E04\u0E19\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E2B\u0E31\u0E2A\u0E2A\u0E38\u0E48\u0E21\u0E23\u0E2B\u0E31\u0E2A\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E44\u0E1B\u0E40\u0E23\u0E37\u0E48\u0E2D\u0E22 \u0E46 \u0E44\u0E14\u0E49 \u2192 \u0E15\u0E49\u0E2D\u0E07\u0E21\u0E35\u0E40\u0E1E\u0E14\u0E32\u0E19\u0E23\u0E27\u0E21\u0E17\u0E38\u0E01\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E14\u0E49\u0E27\u0E22 \u0E44\u0E21\u0E48\u0E07\u0E31\u0E49\u0E19\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E08\u0E23\u0E34\u0E07\u0E16\u0E39\u0E01\u0E14\u0E31\u0E19\u0E17\u0E34\u0E49\u0E07 (\u0E0A\u0E35\u0E15\u0E40\u0E01\u0E47\u0E1A 6,000 \u0E41\u0E16\u0E27)
+function few_(name, max) { try { var c = CacheService.getScriptCache(), k = 'few:' + name + ':' + Math.floor(Date.now() / 600000), n = Number(c.get(k) || 0) + 1; if (n > max) return false; c.put(k, String(n), 660); return true; } catch (x) { return true; } }
+function keyFail_(req, who) { try { var c = CacheService.getScriptCache(), k = 'kf:' + String(req.dev || 'x').slice(0, 40); if (c.get(k) || !few_(who ? 'rv:' + who.id : 'kf', 10)) return; c.put(k, '1', 600);
   audit_({ who: who ? { nick: who.nick, role: '' } : { nick: '?', role: '' }, dev: String(req.dev || '').slice(0, 40), dl: String(req.dl || '').slice(0, 80) }, who ? '\u0E25\u0E34\u0E07\u0E01\u0E4C\u0E16\u0E39\u0E01\u0E1B\u0E34\u0E14\u0E41\u0E15\u0E48\u0E22\u0E31\u0E07\u0E1E\u0E22\u0E32\u0E22\u0E32\u0E21\u0E43\u0E0A\u0E49' : '\u0E23\u0E2B\u0E31\u0E2A\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07', String(req.op || '').slice(0, 30), ''); } catch (x) {} }
 // \u0E08\u0E33\u0E01\u0E31\u0E14\u0E04\u0E27\u0E32\u0E21\u0E16\u0E35\u0E48\u0E15\u0E48\u0E2D\u0E04\u0E19/\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07 (\u0E01\u0E31\u0E19\u0E2A\u0E04\u0E23\u0E34\u0E1B\u0E15\u0E4C\u0E22\u0E34\u0E07\u0E16\u0E25\u0E48\u0E21): \u0E40\u0E02\u0E35\u0E22\u0E19 \u2264 40/\u0E19\u0E32\u0E17\u0E35 \xB7 \u0E2D\u0E48\u0E32\u0E19 \u2264 150/\u0E19\u0E32\u0E17\u0E35
 var WRITE_OPS = { 'config.set': 1, 'nsr.create': 1, 'nsr.edit': 1, 'log': 1, 'log.many': 1, 'job.put': 1, 'job.del': 1, 'status.set': 1, 'members.save': 1, 'members.key': 1, 'legacy.set': 1, 'job.restore': 1, 'admin.claim': 1, 'nsr.migrateOT': 1 };
@@ -803,7 +806,7 @@ function jobState_() { var sh = hub_().getSheetByName('JobState'), m = {}; if (!
 function setJobState_(id, done, by) { var sh = tab_('JobState', JS_COLS), ids = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 1).getValues().map(function (r) { return r[0]; }), at = ids.indexOf(id) + 1;
   var cur = at > 1 ? sh.getRange(at, 2).getValue() : false; cur = cur === true || cur === 'TRUE';
   if (at > 1 && cur === !!done) return false;
-  var row = [id, !!done, done ? new Date().toISOString() : '', done ? String(by || '') : ''];
+  var row = [id, !!done, done ? new Date().toISOString() : '', done ? String(by || '') : ''].map(function (v) { return cellIn_(v, true); });
   if (at > 1) sh.getRange(at, 1, 1, 4).setValues([row]); else sh.appendRow(row); return true; }
 function putJob_(j, base, dev, by, q) {
   if (!j.id || !j.snap || String(j.id).length > 40) return { ok: false, error: 'bad' };
@@ -827,7 +830,7 @@ var HIST_HEAD = ['ts', 'why', 'who', 'dev'];
 function asText_(row) { return row.map(function (v) { return typeof v === 'string' && v !== '' ? "'" + v : v; }); }
 function hist_(sh, at, q, why) { try { var n = Math.max(sh.getLastColumn(), JOB_COLS.length), row = sh.getRange(at, 1, 1, n).getValues()[0].map(function (v) { return v instanceof Date ? v.toISOString() : v; });
   while (row.length && row[row.length - 1] === '') row.pop();
-  var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)); h.appendRow([new Date().toISOString(), why, String((q && q.who && q.who.nick) || (q && q.by) || ''), String((q && q.dev) || '')].concat(asText_(row)));
+  var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)); h.appendRow([new Date().toISOString(), why, String((q && q.who && q.who.nick) || (q && q.by) || ''), String((q && q.dev) || '')].map(function (v) { return cellIn_(v, true); }).concat(asText_(row)));
   var m = h.getLastRow(); if (m > 3000) h.deleteRows(2, 500); } catch (x) {} }
 function histRows_(id) { var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)), n = h.getLastRow(); if (n < 2) return [];
   var w = Math.max(h.getLastColumn(), HIST_HEAD.length + JOB_COLS.length), v = h.getRange(2, 1, n - 1, w).getValues(), out = [];

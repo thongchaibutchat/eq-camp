@@ -249,7 +249,7 @@ const OWNER_CODE = '${opt.owner || ''}';   // รหัสเจ้าของ:
 const MEMBERS_SEED = ${JSON.stringify(opt.seed || [])};
 const CONFIG_SEED = ${JSON.stringify(opt.config || {})};   // ค่าตั้งต้นของทีม (แอดมินแก้ได้บนเว็บ)
 const PAST_FOLDER = '${opt.pastFolder || ''}';   // โฟลเดอร์งานที่เคยส่งจริง (เช่น "2569") — อ่านอย่างเดียว ไม่แก้ไฟล์ต้นฉบับ · โฟลเดอร์ปีถัดไปข้างกัน (2570 …) หาให้เอง
-const VERSION = 17;
+const VERSION = 18;
 function nsr_() { return NSR_ID ? SpreadsheetApp.openById(NSR_ID) : SpreadsheetApp.getActiveSpreadsheet(); }
 // สคริปต์เดี่ยว: ติดตั้งตัวจับ "มีคนแก้ชีต" ให้เองครั้งแรก (สคริปต์ผูกชีตใช้ onEdit ธรรมดา)
 function ensureTrigger_() { if (!NSR_ID) return; var p = props_(); if (p.getProperty('trig') === NSR_ID) return;
@@ -491,6 +491,7 @@ function seen_(who, req) {
   if (!req.dev) return; var c = CacheService.getScriptCache(), ck = 'sd:' + who.id + ':' + req.dev;
   try { if (c.get(ck)) return; } catch (x) {}
   var all = devs_(), mine = all[who.id] || {}, now = new Date().toISOString(), isNew = !mine[req.dev];
+  if (isNew && !few_('nd:' + who.id, who.shared ? 60 : 20)) return;   // รหัสเครื่องมาจากผู้เรียก → สุ่มเปลี่ยนรัว ๆ ไม่ให้ดันเครื่องจริงหลุด/ประวัติท่วม
   mine[req.dev] = { l: req.dl || (mine[req.dev] && mine[req.dev].l) || '', f: (mine[req.dev] && mine[req.dev].f) || now, s: now };
   var ks = Object.keys(mine).sort(function (a, b) { return mine[a].s < mine[b].s ? 1 : -1; }); ks.slice(8).forEach(function (k) { delete mine[k]; });
   all[who.id] = mine; var j = JSON.stringify(all); if (j.length < 8500) { props_().setProperty('devices', j); try { c.put('devs', j, 21600); } catch (x) {} }
@@ -498,7 +499,9 @@ function seen_(who, req) {
   if (isNew) audit_(req, 'เครื่องใหม่', who.nick, req.dl || req.dev);
 }
 // รหัสผิด/ถูกปิด: นับในแคช · บันทึกลงประวัติไม่เกิน 1 ครั้ง/10 นาที/เครื่อง (กันถูกยิงจนชีตเต็ม)
-function keyFail_(req, who) { try { var c = CacheService.getScriptCache(), k = 'kf:' + String(req.dev || 'x').slice(0, 40); if (c.get(k)) return; c.put(k, '1', 600);
+// ที่อยู่ศูนย์กลางเปิดเผยอยู่ในเว็บ: คนที่ไม่มีรหัสสุ่มรหัสเครื่องไปเรื่อย ๆ ได้ → ต้องมีเพดานรวมทุกเครื่องด้วย ไม่งั้นประวัติจริงถูกดันทิ้ง (ชีตเก็บ 6,000 แถว)
+function few_(name, max) { try { var c = CacheService.getScriptCache(), k = 'few:' + name + ':' + Math.floor(Date.now() / 600000), n = Number(c.get(k) || 0) + 1; if (n > max) return false; c.put(k, String(n), 660); return true; } catch (x) { return true; } }
+function keyFail_(req, who) { try { var c = CacheService.getScriptCache(), k = 'kf:' + String(req.dev || 'x').slice(0, 40); if (c.get(k) || !few_(who ? 'rv:' + who.id : 'kf', 10)) return; c.put(k, '1', 600);
   audit_({ who: who ? { nick: who.nick, role: '' } : { nick: '?', role: '' }, dev: String(req.dev || '').slice(0, 40), dl: String(req.dl || '').slice(0, 80) }, who ? 'ลิงก์ถูกปิดแต่ยังพยายามใช้' : 'รหัสไม่ถูกต้อง', String(req.op || '').slice(0, 30), ''); } catch (x) {} }
 // จำกัดความถี่ต่อคน/เครื่อง (กันสคริปต์ยิงถล่ม): เขียน ≤ 40/นาที · อ่าน ≤ 150/นาที
 var WRITE_OPS = { 'config.set': 1, 'nsr.create': 1, 'nsr.edit': 1, 'log': 1, 'log.many': 1, 'job.put': 1, 'job.del': 1, 'status.set': 1, 'members.save': 1, 'members.key': 1, 'legacy.set': 1, 'job.restore': 1, 'admin.claim': 1, 'nsr.migrateOT': 1 };
@@ -570,7 +573,7 @@ function jobState_() { var sh = hub_().getSheetByName('JobState'), m = {}; if (!
 function setJobState_(id, done, by) { var sh = tab_('JobState', JS_COLS), ids = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 1).getValues().map(function (r) { return r[0]; }), at = ids.indexOf(id) + 1;
   var cur = at > 1 ? sh.getRange(at, 2).getValue() : false; cur = cur === true || cur === 'TRUE';
   if (at > 1 && cur === !!done) return false;
-  var row = [id, !!done, done ? new Date().toISOString() : '', done ? String(by || '') : ''];
+  var row = [id, !!done, done ? new Date().toISOString() : '', done ? String(by || '') : ''].map(function (v) { return cellIn_(v, true); });
   if (at > 1) sh.getRange(at, 1, 1, 4).setValues([row]); else sh.appendRow(row); return true; }
 function putJob_(j, base, dev, by, q) {
   if (!j.id || !j.snap || String(j.id).length > 40) return { ok: false, error: 'bad' };
@@ -594,7 +597,7 @@ var HIST_HEAD = ['ts', 'why', 'who', 'dev'];
 function asText_(row) { return row.map(function (v) { return typeof v === 'string' && v !== '' ? "'" + v : v; }); }
 function hist_(sh, at, q, why) { try { var n = Math.max(sh.getLastColumn(), JOB_COLS.length), row = sh.getRange(at, 1, 1, n).getValues()[0].map(function (v) { return v instanceof Date ? v.toISOString() : v; });
   while (row.length && row[row.length - 1] === '') row.pop();
-  var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)); h.appendRow([new Date().toISOString(), why, String((q && q.who && q.who.nick) || (q && q.by) || ''), String((q && q.dev) || '')].concat(asText_(row)));
+  var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)); h.appendRow([new Date().toISOString(), why, String((q && q.who && q.who.nick) || (q && q.by) || ''), String((q && q.dev) || '')].map(function (v) { return cellIn_(v, true); }).concat(asText_(row)));
   var m = h.getLastRow(); if (m > 3000) h.deleteRows(2, 500); } catch (x) {} }
 function histRows_(id) { var h = tab_('JobHist', HIST_HEAD.concat(JOB_COLS)), n = h.getLastRow(); if (n < 2) return [];
   var w = Math.max(h.getLastColumn(), HIST_HEAD.length + JOB_COLS.length), v = h.getRange(2, 1, n - 1, w).getValues(), out = [];
