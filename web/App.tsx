@@ -31,11 +31,12 @@ import {
 } from 'lucide-react';
 import {
   Camp, AddonSel, DocKind, Img, Subject, Activity, Kind, DurationMode, SUBJECTS, LIB, VENUES, DOC_TYPES, PRESETS,
-  packDocx, FONT_FACE_CSS, studentGroupIn, blankCamp, fromPreset, parseBrief, parseDuration, migrateCamp, normalizeDuration, applyExtraction, buildSchedule, compose, check, isReady, subjectPool, buildDoc, fileName, money, staffText, defaultActs, defaultCourseActs, COURSES, LETTERHEADS, regionOf, Region, coursePhotoIds, hasCoursePhotos, courseDataset, courseById, docCodeFor, photoIdsFor, photoSetsFor, photoCaption, venuePhotoSetFor, venueCaption, venuePhotoCat, VENUE_PHOTO_LABEL, VenueEntry, CAT_ACTS, venueDirectory, durKeyLabel, durKeyOf, CoverSec, templatesOf, realCaption, readBrief, briefFields, cleanBrief, BriefField, BRAND, STEAM_GALLERY, letterheadFor, isSteamProgram, courseShortTh,
+  packDocx, fontFaceCss, studentGroupIn, blankCamp, fromPreset, parseBrief, parseDuration, migrateCamp, normalizeDuration, applyExtraction, buildSchedule, compose, check, isReady, subjectPool, buildDoc, fileName, money, staffText, defaultActs, defaultCourseActs, COURSES, LETTERHEADS, regionOf, Region, coursePhotoIds, hasCoursePhotos, courseDataset, courseById, docCodeFor, photoIdsFor, photoSetsFor, photoCaption, venuePhotoSetFor, venueCaption, venuePhotoCat, VENUE_PHOTO_LABEL, VenueEntry, CAT_ACTS, venueDirectory, durKeyLabel, durKeyOf, CoverSec, templatesOf, realCaption, readBrief, briefFields, cleanBrief, BriefField, BRAND, STEAM_GALLERY, letterheadFor, isSteamProgram, courseShortTh,
   showTeachers, notionActsInPlan, actStandard, notionActFor, courseLabel, dayCourseOf, scheduleActs, actInSchedule, PARTY_THEMES, isPartyRow, ADDON_COURSES, addonActivities, addonRowTitle, withAddonPrice, addonPriceNote, dayEndOf, parseHM, extendOptions
 , moveRow, resetOrder, retimeRow, shiftDay, resetTimes
 } from '../src/eqcamp-core';
 import { FONT_REG_B64 } from '../src/font-data';
+import { ensureDocAssets, ensurePdfLibs, previewFontCss } from './doc-assets';
 
 const KIND_ICON: Record<DocKind, React.ComponentType<{ className?: string }>> = {
   program: FileText, quotation: Calculator, booking: BookOpen, runsheet: Lock
@@ -622,6 +623,7 @@ export default function App() {
   const download = async (dk: DocKind) => {
     setBusy(true);
     try {
+      await ensureDocAssets();
       const sched = buildSchedule(camp);
       const blob = await toBlob(buildDoc(dk, camp, sched, compose(camp, sched)));
       const name = fileName(dk, camp);
@@ -656,6 +658,7 @@ export default function App() {
     const downloads = cl && typeof cl.use === 'function' ? await cl.use('downloads').catch(() => null) : null;
     let done = 0; const ready: { blob: Blob; name: string }[] = [];
     try {
+      await ensureDocAssets();
       for (const dk of ['program', 'quotation', 'booking', 'runsheet'] as DocKind[]) {
         const blob = await toBlob(buildDoc(dk, camp, sched, k2));
         const name = fileName(dk, camp);
@@ -673,7 +676,7 @@ export default function App() {
   // แล้วเซฟผ่าน downloads capability เดียวกับ Word → ทำงานได้ในกล่อง sandbox ของ claude.ai
   // ฟอนต์/ขนาดตรงกับ Word: TH Sarabun New ฝังในหน้า (ไม่พึ่งฟอนต์เครื่อง) · เนื้อหาตัวปกติ · ตัวหนาเฉพาะหัวข้อหลัก
   // กล่องเนื้อหาแต่ละชิ้นเรนเดอร์กว้าง 760px → วางทีละ "บล็อก" ไม่ตัดกลางบรรทัด; หัวกระดาษวาดทุกหน้า
-  const PDF_STYLE = `<style>${FONT_FACE_CSS}
+  const pdfStyle = () => `<style>${fontFaceCss()}
 .eqpdf{width:760px;box-sizing:border-box;padding:0 0 4px;display:flow-root;background:#fff;color:#1D1D1F;font-family:'EQSarabun',sans-serif;font-size:24.6px;line-height:1.18;font-weight:400}
 .eqpdf b{font-weight:700}
 .eqpdf .code{text-align:right;font-weight:700;color:#0C2A41}
@@ -712,13 +715,13 @@ export default function App() {
 .eqpdf .note{color:#FF0000}
 </style>`;
   const printPDF = async () => {
-    const jsNS = (window as any).jspdf; const h2c = (window as any).html2canvas;
-    if (!jsNS || !h2c) { flash('ตัวสร้าง PDF ยังโหลดไม่เสร็จ (ต้องออนไลน์) — รอสักครู่แล้วลองใหม่ หรือดาวน์โหลด Word แล้ว Save as PDF', false); return; }
     setBusy(true);
     // ความคืบหน้า: ให้ React วาดแถบก่อนงานหนักแต่ละบล็อก (มือถือไม่ค้างเงียบ)
     const step = async (label: string, pct: number) => { setProgress({ label, pct }); await new Promise(r => setTimeout(r, 30)); };
     try {
       await step('เตรียมเอกสาร', 3);
+      await Promise.all([ensureDocAssets(), ensurePdfLibs()]);   // เวอร์ชันเว็บโหลดตัวสร้างไฟล์ตอนใช้ครั้งแรก
+      const jsNS = (window as any).jspdf; const h2c = (window as any).html2canvas;
       const plan = buildSchedule(camp); const kk = compose(camp, plan);
       const esc = (s: any) => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c]);
       const ol = (arr: string[]) => arr.map((x, i) => `<div class="li"><span class="n">${i + 1}.</span><span class="x">${esc(x)}</span></div>`).join('');
@@ -735,7 +738,7 @@ export default function App() {
       stage.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:1600px;border:0;opacity:0;pointer-events:none;';
       document.body.appendChild(stage);
       const sd = stage.contentDocument!;
-      sd.open(); sd.write(`<!doctype html><html><head><meta charset="utf-8">${PDF_STYLE}</head><body style="margin:0;background:#fff"></body></html>`); sd.close();
+      sd.open(); sd.write(`<!doctype html><html><head><meta charset="utf-8">${pdfStyle()}</head><body style="margin:0;background:#fff"></body></html>`); sd.close();
       try { const fs = (sd as any).fonts; await Promise.all([fs?.load?.('20px EQSarabun'), fs?.load?.('bold 20px EQSarabun')]); await fs?.ready; } catch { /* ใช้ฟอนต์สำรอง */ }
       const renderCanvas = async (inner: string, width = 760) => {
         const w = sd.createElement('div'); w.className = 'eqpdf'; if (width !== 760) w.style.width = width + 'px';
@@ -1592,7 +1595,7 @@ export default function App() {
 
             <div className="bg-white rounded-2xl border border-brand-mist shadow-card overflow-hidden">
               <div className="bg-brand-navy text-white px-4 py-2.5 text-[13.5px] font-semibold flex items-center gap-1.5"><Eye className="w-3.5 h-3.5" />พรีวิว: {DOC_TYPES.find(d => d.id === kind)!.label}</div>
-              <div className="p-5 max-h-[70vh] overflow-y-auto font-doc doc-preview"><style>{FONT_FACE_CSS + ".doc-preview{font-family:'EQSarabun','TH Sarabun New',Sarabun,sans-serif;font-size:17px;line-height:1.3;color:#111}"}</style><Preview kind={kind} camp={withAddonPrice(camp)} plan={plan} k={k} total={total} cost={cost} profit={profit} margin={margin} /></div>
+              <div className="p-5 max-h-[70vh] overflow-y-auto font-doc doc-preview"><style>{previewFontCss() + ".doc-preview{font-family:'EQSarabun','TH Sarabun New',Sarabun,sans-serif;font-size:17px;line-height:1.3;color:#111}"}</style><Preview kind={kind} camp={withAddonPrice(camp)} plan={plan} k={k} total={total} cost={cost} profit={profit} margin={margin} /></div>
             </div>
             <button onClick={() => download(kind)} disabled={busy} className="w-full py-3 rounded-xl bg-accent enabled:hover:bg-accent-deep disabled:opacity-40 text-white font-semibold shadow-lift tap flex items-center justify-center gap-2">
               <Download className="w-5 h-5" />{busy ? 'กำลังสร้างไฟล์...' : `ดาวน์โหลด ${DOC_TYPES.find(d => d.id === kind)!.label} เป็นไฟล์ Word (.docx)`}

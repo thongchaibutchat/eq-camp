@@ -91,6 +91,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
   };
   // โหลดรายการงานเบื้องหลัง · ล้มเหลว = ลองใหม่เอง (8 วิ → 16 → 32 → 60) · ลิงก์ใช้ไม่ได้ = หยุดและบอกเหตุผล
   const bgLoad = async (c: Conn, attempt: number) => {
+    setLoadPct(p => p || { done: 0, total: 0 });   // ยังไม่ได้คำตอบแรก = ยังโหลดไม่ครบ (เดิมขึ้นแค่ "เชื่อมชีตแล้ว" → ค้นช่วงนี้แล้วเข้าใจว่าไม่มีงาน)
     try {
       if (c.all) {
         try { await syncAll(c, srvRef.current); setConnMsg(''); setLastSync(new Date()); return; }
@@ -100,6 +101,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
       setTabs(list); setLastSync(new Date()); sinceRef.current = Date.now();
       await loadTabs(c, list, true); setConnMsg('');
     } catch (e: any) {
+      setLoadPct(null);
       if (e?.code === 'key' || e?.code === 'revoked' || e?.code === 'off') { setConn(null); setConnState('error'); setConnMsg(String(e?.message || e)); return; }
       setConnMsg(`รายการงานยังโหลดไม่ครบ (${e?.message || e}) — บันทึกได้ตามปกติ · กำลังลองโหลดใหม่เอง`);
       clearTimeout(bgTimer.current); bgTimer.current = setTimeout(() => bgLoad(c, attempt + 1), Math.min(60000, 8000 * 2 ** attempt));
@@ -383,7 +385,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
         </div>
         <div className={`flex items-center gap-2 text-[13.5px] px-3 py-2 rounded-xl border ${connState === 'live' ? 'border-emerald-200 bg-emerald-50' : connState === 'error' ? 'border-amber-300 bg-amber-50' : 'border-brand-mist bg-white'}`} role="status" aria-live="polite">
           <span className={`w-2 h-2 rounded-full ${connState === 'live' ? 'bg-emerald-500' : connState === 'connecting' ? 'bg-sky-500 animate-pulse' : connState === 'error' ? 'bg-amber-500' : 'bg-gray-300'}`} />
-          {connState === 'live' ? <span>เชื่อมชีตแล้ว · {conn?.kind === 'mcp' ? 'บัญชี Google ของคุณ' : 'ศูนย์กลางทีม'} · อัปเดต {timeTh(lastSync)}{loadPct ? ` · กำลังโหลด ${loadPct.done}/${loadPct.total} แท็บ` : ''}</span>
+          {connState === 'live' ? <span>เชื่อมชีตแล้ว · {conn?.kind === 'mcp' ? 'บัญชี Google ของคุณ' : 'ศูนย์กลางทีม'} · อัปเดต {timeTh(lastSync)}{loadPct ? ` · กำลังโหลด${loadPct.total ? ` ${loadPct.done}/${loadPct.total} แท็บ` : 'รายการงาน'}` : ''}</span>
             : connState === 'connecting' ? <span>กำลังเชื่อมชีต…</span>
             : connState === 'error' ? <span>เชื่อมชีตไม่ได้: {connMsg}</span>
             : IN_CLAUDE ? <span>หน้านี้บน claude.ai ดึงข้อมูลทีมไม่ได้ (claude.ai ไม่ให้หน้าเว็บต่อออกไป Google) — ข้อมูลสดอยู่ที่ “เปิดแบบเรียลไทม์”</span>
@@ -432,7 +434,7 @@ export default function Nsr({ prefill, flash, onConnect, openTab }: { prefill: (
           </div>
           <div className="text-[12.5px] text-sub mt-2">{shown.length} งาน{loadPct && !entries.size ? ' · กำลังโหลดจากชีต…' : ''}{unreadRef.current.size ? ` · ${unreadRef.current.size} แท็บไม่ใช่รูปแบบตาราง NSR` : ''}</div>
           {hiddenCopies > 0 && <button onClick={() => setHideCopy(false)} className="tap mt-1 text-[12.5px] text-brand-navy underline underline-offset-2">มีอีก {hiddenCopies} งานในแท็บ “Copy of” ที่ซ่อนอยู่ — แสดง</button>}
-          {loadPct && q.trim() && <div className="mt-1 text-[12.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">ยังโหลดไม่ครบ ({loadPct.done}/{loadPct.total} แท็บ) — ผลค้นหาจะเพิ่มเองเมื่อโหลดเสร็จ</div>}
+          {loadPct && q.trim() && <div className="mt-1 text-[12.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">ยังโหลดไม่ครบ{loadPct.total ? ` (${loadPct.done}/${loadPct.total} แท็บ)` : ''} — ผลค้นหาจะเพิ่มเองเมื่อโหลดเสร็จ</div>}
           <ul className="mt-1 -mx-1 lg:overflow-y-auto lg:flex-1 divide-y divide-brand-mist/70">
             {!all.length && <li className="px-2 py-6 text-[14px] text-sub">{IN_CLAUDE && connState === 'none' ? 'งานย้อนหลังทุกแท็บ ค้นหา และสถานะการขาย ดูแบบสดได้ที่ “เปิดแบบเรียลไทม์” (ด้านบน) — ที่หน้านี้ยังคำนวณจากบรีฟ/งานใหม่ได้' : connState === 'none' ? 'เชื่อมต่อทีมเพื่อดูงานย้อนหลังทุกแท็บในชีต NSR — หรือเริ่มจากบรีฟ/งานใหม่ได้เลย' : connState === 'error' ? 'อ่านชีตไม่ได้ — ดูข้อความด้านบน' : 'กำลังโหลด…'}</li>}
             {shown.slice(0, limit).map(e => {
