@@ -6,6 +6,9 @@ const { makeStore } = require('./nsr-fake.cjs');
 const BASE = process.env.URL || 'http://localhost:8765';
 const URL_ = 'https://script.google.com/macros/s/TEST/exec';
 const iso = (d) => new Date(Date.now() - d * 864e5).toISOString();
+// ข้อมูลสมมติย้อนหลัง 0–8 วัน: ต้นเดือนบางรายการตกเดือนก่อน → ค่าคาดหวังนับตามเดือนเวลาไทย
+const thMonth = (s) => new Date(new Date(s).getTime() + 7 * 36e5).toISOString().slice(0, 7);
+const EXPECT = [...Array(9).keys()].filter(d => thMonth(iso(d)) === thMonth(new Date().toISOString())).length;
 const ev = (o) => ({ eid: Math.random().toString(36).slice(2), action: 'word', docKind: 'program', durationMode: 'overnight', days: 2, nights: 1, source: 'เว็บ', ...o });
 const seed = () => {
   const store = makeStore(JSON.parse(fs.readFileSync(__dirname + '/nsr-fixture.json', 'utf8')));
@@ -36,14 +39,14 @@ const seed = () => {
     ok(tag + ' sales + follow-up', /ปิดการขาย/.test(t) && /งานเสนอค้าง/.test(t), (t.match(/ต้องติดตาม[^\n]*/) || [''])[0]);
     ok(tag + ' active job', /งาน 7 วันล่าสุด/.test(t) && /โรงเรียนทดสอบ1/.test(t));
     const n0 = Number((await pg.locator('section[aria-label^="สรุป"] .tabular-nums').first().innerText()).trim());
-    ok(tag + ' KPI programs = 9', n0 === 9, String(n0));
+    ok(tag + ' KPI programs = ' + EXPECT, n0 === EXPECT, String(n0));
     await pg.screenshot({ path: `/tmp/board-${tag}.png`, fullPage: true });
     // คนอื่นสร้างไฟล์ใหม่ → บอร์ดขึ้นเอง
     store.handle({ op: 'log', key: 'nsr-testkey', ev: ev({ ts: new Date().toISOString(), programId: 'NEW-' + tag, byName: 'คนใหม่' + tag, school: 'โรงเรียนสดใหม่' + tag, course: 'ภาษาจีน', students: 70, specialPrice: 1500 }) });
     let seen = false; for (let i = 0; i < 20 && !seen; i++) { await pg.waitForTimeout(1000); seen = (await pg.locator('body').innerText()).includes('โรงเรียนสดใหม่' + tag); }
     ok(tag + ' live: new event appears without reload', seen);
     const n1 = Number((await pg.locator('section[aria-label^="สรุป"] .tabular-nums').first().innerText()).trim());
-    ok(tag + ' KPI updated to 10', n1 === 10, String(n1));
+    ok(tag + ' KPI updated to ' + (EXPECT + 1), n1 === EXPECT + 1, String(n1));
     const lastEv = store.log.filter(r => r.op === 'board').slice(-1)[0];
     ok(tag + ' incremental: board asks only new rows', lastEv && Number(lastEv.from) > 0, JSON.stringify(lastEv && lastEv.from));
     // ไม่มีวนโหลดซ้ำเอง: นิ่ง 8 วิ ต้องไม่ถามบอร์ดซ้ำ ๆ
