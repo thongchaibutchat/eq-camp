@@ -2436,5 +2436,6 @@ export async function packDocx(doc: Document): Promise<Uint8Array> {
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 // @font-face สำหรับ PDF/พรีวิวในเบราว์เซอร์ — ฟอนต์เดียวกับที่ฝังใน Word
-export const FONT_FACE_CSS = `@font-face{font-family:'EQSarabun';font-weight:400;src:url(data:font/ttf;base64,${FONT_REG_B64}) format('truetype')}` +
+// เป็นฟังก์ชัน (ไม่ใช่ค่าคงที่) เพราะเวอร์ชันเว็บโหลดข้อมูลฟอนต์ทีหลัง (scripts/build-web.mjs) — ห้ามเรียกตอนโหลดโมดูล
+export const fontFaceCss = () => `@font-face{font-family:'EQSarabun';font-weight:400;src:url(data:font/ttf;base64,${FONT_REG_B64}) format('truetype')}` +
   `@font-face{font-family:'EQSarabun';font-weight:700;src:url(data:font/ttf;base64,${FONT_BOLD_B64}) format('truetype')}`;

@@ -15,7 +15,7 @@
 ## พัฒนา / สร้างใหม่
 ```bash
 npm install
-npm run build      # → EQ_Camp_Generator.html (standalone)
+npm run build      # → EQ_Camp_Generator.html (standalone) + dist/web/ (GitHub Pages)
 npm run validate   # ตรวจไฟล์ samples/*.export.json ตาม schema.json
 ```
 
