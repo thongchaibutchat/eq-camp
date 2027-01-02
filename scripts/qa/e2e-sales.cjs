@@ -20,10 +20,11 @@ const CHUM = [['ค่าย Pre-Genius Camp @โรงเรียนชุม�
 (async () => {
   const b = await chromium.launch(); const out = [];
   const ok = (tag, n, c, extra = '') => out.push(`${tag} ${c ? 'PASS' : 'FAIL'} ${n}${c ? '' : ' ' + extra}`);
-  const open = async (store, opt, tag) => {
+  const open = async (store, opt, tag, allDelay = 0) => {
     const ctx = await b.newContext({ ...opt }); const pg = await ctx.newPage(); const errs = [];
     pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
     await pg.route(URL_ + '**', async route => { const r = route.request(); const res = r.method() === 'POST' ? store.handle(JSON.parse(r.postData())) : { ok: true };
+      if (allDelay && /"nsr.all"/.test(r.postData() || '')) await new Promise(z => setTimeout(z, allDelay));
       return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(res) }); });
     await ctx.addInitScript(([u, name]) => { try { if (!sessionStorage.getItem('init')) { localStorage.clear(); localStorage.setItem('eqcamp.hub.url', u); localStorage.setItem('eqcamp.hub.key', 'nsr-testkey'); localStorage.setItem('eqcamp.hub.name', name); sessionStorage.setItem('init', '1'); } } catch {} }, [URL_, tag]);
     await pg.goto(BASE + '/#/nsr');
@@ -31,6 +32,14 @@ const CHUM = [['ค่าย Pre-Genius Camp @โรงเรียนชุม�
   };
   const list = pg => pg.locator('section[aria-label="งานย้อนหลัง"] li button');
   const waitLoaded = async pg => { for (let i = 0; i < 40; i++) { const t = await pg.locator('[role="status"]').first().innerText().catch(() => ''); if (/เชื่อมชีตแล้ว/.test(t) && !/กำลังโหลด/.test(t)) return true; await pg.waitForTimeout(500); } return false; };
+
+  // ── 0) ศูนย์กลางตอบคำสั่งแรกช้า → ต้องบอกว่ายังโหลดไม่ครบ ไม่ใช่ขึ้นแค่ "เชื่อมชีตแล้ว" ──
+  const S0 = await open(makeStore(make(5, CHUM)), { viewport: { width: 1400, height: 950 } }, 'ตอบช้า', 4000);
+  await S0.pg.getByText('เชื่อมชีตแล้ว').first().waitFor(); await S0.pg.getByLabel('ค้นหางาน').fill('ชุมแสง');
+  ok('ตอบช้า', 'says still loading', /กำลังโหลด/.test(await S0.pg.locator('[role="status"]').first().innerText()));
+  ok('ตอบช้า', 'search warns list incomplete', await S0.pg.getByText(/ยังโหลดไม่ครบ/).count() === 1);
+  ok('ตอบช้า', 'clears when loaded', await waitLoaded(S0.pg) && (await list(S0.pg).count()) === 5 && await S0.pg.getByText(/ยังโหลดไม่ครบ/).count() === 0);
+  await S0.ctx.close();
 
   // ── 1) ศูนย์กลางรุ่นใหม่ (nsr.all) เตรียมทีละ 15 แท็บ ──
   const store = makeStore(make(55, CHUM), { buildPer: 15 });

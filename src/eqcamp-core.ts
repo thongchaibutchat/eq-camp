@@ -475,17 +475,21 @@ export function readBrief(raw: string, base: Camp): BriefRead {
   // รหัสเอกสาร: รองรับทั้งแบบเก่า (PL 0109/2569) และแบบอ้างรหัสหลักสูตรจริง (PL STM 0101/2569)
   if ((m = t.match(/(PL\s*[A-Z]{2,4}\s*\d{3,4}\s*\/\s*\d{4}|PL\s*\d+\s*\/\s*\d{4})/i))) { c.docCode = m[1].toUpperCase().replace(/\s+/g, ' ').replace(/\s*\/\s*/, '/'); found.push('docCode'); }
   // โรงเรียน: "โรงเรียน" + ชื่อ (รวมวงเล็บ/เลขรุ่น เช่น "บดินทรเดชา (สิงห์ สิงหเสนี) ๔") จนถึงคำที่ไม่ใช่ชื่อ — ตัดจากข้อความที่คงเลขไทย
-  const SCHOOL_STOP = /\s*(?:ส่วนนี้|ซึ่ง|ต้องการ|ประสงค์|มีความ|ขอ|ติดต่อ|สนใจ|อยาก|จะจัด|จัด|ม\.\s*\d|ป\.\s*\d|มัธยม|ประถม|ระดับ|ชั้น|จำนวน|นักเรียน|ครู|ค่าย|วันที่|ณ\s|ราคา|เป็นเวลา|รวม|จังหวัด|จ\.\s|อำเภอ|อ\.\s|\d+\s*(?:คน|ท่าน|วัน)|[,;:]|$)/;
+  const SCHOOL_STOP = /\s*(?:ส่วนนี้|ซึ่ง|ต้องการ|ประสงค์|มีความ|ขอ(?!นแก่น)|ติดต่อ|สนใจ|อยาก|จะจัด|จัด|ม\.\s*\d|ป\.\s*\d|มัธยม|ประถม|ระดับ|ชั้น|จำนวน|นักเรียน|ครู|ค่าย|วันที่|ณ\s|ราคา|เป็นเวลา|รวม|จังหวัด|จ\.\s|อำเภอ|อ\.\s|\d+\s*(?:คน|ท่าน|วัน)|[,;:]|$)/;
   const si = t.search(/โรงเรียน(?=\S)/);
   if (si >= 0) {
     const rest = t.slice(si);
     let cut = rest.length;
     const re = new RegExp(SCHOOL_STOP.source, 'g'); let mm: RegExpExecArray | null;
     re.lastIndex = 'โรงเรียน'.length + 1;
-    while ((mm = re.exec(rest))) { if (mm.index > 'โรงเรียน'.length) { cut = mm.index; break; } if (mm[0] === '') { re.lastIndex++; } }
+    while ((mm = re.exec(rest))) { if (/^ณ/.test(mm[0]) && /[\u0E38\u0E31]$/.test(rest.slice(0, mm.index))) continue;   // "…คุณ วัน…" ไม่ใช่คำว่า ณ
+      if (mm.index > 'โรงเรียน'.length) { cut = mm.index; break; } if (mm[0] === '') { re.lastIndex++; } }
     let name = th.slice(si, si + cut).replace(/[\s.]+$/, '').trim();
     const op = (name.match(/\(/g) || []).length, cl = (name.match(/\)/g) || []).length;
     if (op > cl) name += ')';                                                     // วงเล็บถูกตัดกลาง → ปิดให้
+    // บรีฟที่ส่งมาจาก CRM: บรรทัดแรกเป็นชื่อโรงเรียนล้วน ตามด้วย จังหวัด/หลักสูตร/จำนวน → ใช้ทั้งบรรทัด (ชื่อที่มีคำว่า ค่าย/มัธยม/จังหวัด ไม่ถูกตัด)
+    const crm = raw.replace(/\r/g, '').match(/^\s*(โรงเรียน[^\n]{2,120})\n(?:จังหวัด[^\n]*\n)?(?:หลักสูตร [^\n]*\n)?จำนวน [^\n]*คน[ \t]*\nวันที่/);
+    if (crm) name = crm[1].trim();
     if (name.length > 'โรงเรียน'.length + 1) { c.school = name.replace(/\s*\(\s*/g, ' (').replace(/\s*\)/g, ')').replace(/\s{2,}/g, ' '); found.push('school'); }
   }
   // ระดับชั้น: ม.1-3 / ป.4-6 / มัธยมศึกษาปีที่ 1-3 / ประถมศึกษาปีที่ 4-6 / มัธยมต้น-ปลาย
