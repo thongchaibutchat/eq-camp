@@ -6,16 +6,18 @@ let sid = 100;
 function Sheet(ss, name) {
   const g = []; const id = sid++;
   const ensure = (r, c) => { while (g.length < r) g.push([]); for (const row of g) while (row.length < c) row.push(''); };
+  // ช่องที่เก็บเป็นข้อความ (นำด้วย ') — getFormulas ต้องไม่นับเป็นสูตร เหมือนชีตจริง
+  const txt = new Set(), mark = (r, c, v) => { if (typeof v === 'string' && v[0] === "'") txt.add(r + ':' + c); else txt.delete(r + ':' + c); };
   const sh = {
     _g: g, getName: () => name, getSheetId: () => id, getIndex: () => ss._sheets.indexOf(sh) + 1,
     getLastRow: () => { for (let i = g.length - 1; i >= 0; i--) if (g[i].some(v => v !== '' && v != null)) return i + 1; return 0; },
     getLastColumn: () => Math.max(0, ...g.map(r => { for (let j = r.length - 1; j >= 0; j--) if (r[j] !== '' && r[j] != null) return j + 1; return 0; })),
-    appendRow: row => { const n = sh.getLastRow(); ensure(n + 1, row.length); g[n] = row.map(x => typeof x === 'string' && x[0] === "'" ? x.slice(1) : (typeof x === 'string' && x[0] === '=' ? (sh._formulas = (sh._formulas || 0) + 1, '#FORMULA') : x)); while (g[n].length < Math.max(...g.map(r => r.length))) g[n].push(''); },
+    appendRow: row => { const n = sh.getLastRow(); ensure(n + 1, row.length); row.forEach((x, j) => mark(n + 1, j + 1, x)); g[n] = row.map(x => typeof x === 'string' && x[0] === "'" ? x.slice(1) : (typeof x === 'string' && x[0] === '=' ? (sh._formulas = (sh._formulas || 0) + 1, '#FORMULA') : x)); while (g[n].length < Math.max(...g.map(r => r.length))) g[n].push(''); },
     getRange: (r, c, nr = 1, nc = 1) => { ensure(r + nr - 1, c + nc - 1); const sub = () => g.slice(r - 1, r - 1 + nr).map(row => row.slice(c - 1, c - 1 + nc));
-      return { getValues: sub, getDisplayValues: () => sub().map(row => row.map(v => String(v))), getFormulas: () => sub().map(row => row.map(v => (typeof v === 'string' && v.startsWith('=') ? v : ''))),
+      return { getValues: sub, getDisplayValues: () => sub().map(row => row.map(v => String(v))), getFormulas: () => sub().map((row, i) => row.map((v, j) => (typeof v === 'string' && (v.startsWith('=') || v === '#FORMULA') && !txt.has((r + i) + ':' + (c + j)) ? v : ''))),
         getValue: () => g[r - 1][c - 1], getDisplayValue: () => String(g[r - 1][c - 1]),
-        setValues: v => { v.forEach((row, i) => row.forEach((x, j) => { if (typeof x === 'string' && x[0] === '=' && ss !== NSR) sh._formulas = (sh._formulas || 0) + 1; g[r - 1 + i][c - 1 + j] = typeof x === 'string' && x[0] === "'" ? x.slice(1) : x; })); },
-        setValue: v => { g[r - 1][c - 1] = typeof v === 'string' && v[0] === "'" ? v.slice(1) : v; sh._text = sh._text || {}; if (typeof v === 'string' && v[0] === "'") sh._text[r + ':' + c] = 1; }, clearContent: () => { for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) g[r - 1 + i][c - 1 + j] = ''; },
+        setValues: v => { v.forEach((row, i) => row.forEach((x, j) => { mark(r + i, c + j, x); if (typeof x === 'string' && x[0] === '=' && ss !== NSR) sh._formulas = (sh._formulas || 0) + 1; g[r - 1 + i][c - 1 + j] = typeof x === 'string' && x[0] === "'" ? x.slice(1) : x; })); },
+        setValue: v => { mark(r, c, v); g[r - 1][c - 1] = typeof v === 'string' && v[0] === "'" ? v.slice(1) : v; sh._text = sh._text || {}; if (typeof v === 'string' && v[0] === "'") sh._text[r + ':' + c] = 1; }, clearContent: () => { for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) g[r - 1 + i][c - 1 + j] = ''; },
         setNumberFormat() {}, setFontWeight() {} }; },
     getDataRange: () => sh.getRange(1, 1, Math.max(1, sh.getLastRow()), Math.max(1, sh.getLastColumn())),
     setFrozenRows() {}, setColumnWidth() {}

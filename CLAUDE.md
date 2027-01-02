@@ -531,3 +531,7 @@ branch → commit → PR เข้า main; ก่อนเริ่ม `git pul
 - วางเฉพาะส่วนตั้งแต่ `const VERSION` ลงไป (`docs/hub/hub-vNN-body.gs` สร้างด้วย `scripts/hub-body.ts`) → บรรทัดรหัส/สมาชิกในสคริปต์จริงไม่ถูกแตะ · **ค่าเฉพาะของเจ้าของต้องอยู่เหนือ `const VERSION` เสมอ** (ตัวสร้างล้มถ้าไม่ใช่)
 - ตัวตั้งเวลาใน Apps Script ใช้โค้ดที่บันทึกล่าสุด ไม่ใช่เวอร์ชันที่ Deploy → ย้อนรุ่นต้องย้อนทั้ง Deploy และโค้ด
 - `gas-upgrade-test.cjs` (ใน `npm run nsr`): 17 → 18 → 17 → 18 บนข้อมูลชุดเดียวกัน · แก้ `web/hub.ts` = เพิ่ม VERSION + สร้างไฟล์ body ใหม่ + ปรับเลขรุ่นในเทสต์
+
+## ตรวจศูนย์กลางในโปรเจกต์แยก (2 ม.ค. 2570 · กิ่ง `claude/m5-hub-v18-install`)
+- `/dev` ของโปรเจกต์จริงไม่ใช่ staging: กดบันทึกแล้วตัวตั้งเวลาใช้โค้ดใหม่ทันที → ตรวจด้วย `docs/hub/hub-v18-staging.gs` ในสเปรดชีตเปล่าก่อน (ฟังก์ชัน `stagingCheck` · ค่าสมมติ · ไม่ต้อง Deploy) ดูขั้นที่ 0 ใน `docs/hub/INSTALL_V18.md`
+- ขึ้นรุ่นใหม่ครั้งหน้า: `scripts/hub-body.ts` → `node scripts/hub-staging.cjs <รุ่น>` · `gas-staging-test.cjs` อยู่ใน `npm run nsr`
